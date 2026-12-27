@@ -32,7 +32,7 @@ struct Deck: View {
         if let data = try? JSONEncoder().encode(next) { mappings = data }
     }
     @AppStorage("deck.profile") var profile = "일상"
-    @State private var page = ""
+    @State private var page = CommandLine.arguments.contains("--monitor") ? "AI 모니터" : ""
     @State private var draft: Int?
     @State private var dragging: String?
     let profiles = ["일상","플러그인","AI 모니터","프로세스","AI","편집","미디어","시스템"]
@@ -129,7 +129,7 @@ struct Deck: View {
                         let height = min(240,max(100,(area.size.height-32)/3))
                         if page == "프로세스" { ProcessList() } else { ScrollView {
                             if page == "AI 모니터" {
-                                VStack(spacing:16) { Monitor(state:client.state) }
+                                VStack(spacing:16) { Monitor(state:client.state,width:area.size.width) }
                             } else if page == "플러그인" && (client.state?.plugins ?? []).isEmpty {
                                 ContentUnavailableView("연결된 플러그인이 없습니다",systemImage:"puzzlepiece.extension")
                             } else {
@@ -147,9 +147,9 @@ struct Deck: View {
                             }
                         }.id(current) }
                     }
-                    if wide { systemPanel.frame(width:min(238,g.size.width * 0.19)) }
+                    if wide && page != "AI 모니터" { systemPanel.frame(width:min(238,g.size.width * 0.19)) }
                 }
-                if !wide {
+                if !wide && page != "AI 모니터" {
                     HStack {
                         if !narrow { Text("CPU \(percent(client.state?.cpu))   RAM \(percent(client.state?.ram))") }
                         VolumeDial(value:client.state?.volume) { client.send("volume",value:$0) }
@@ -330,54 +330,209 @@ struct VolumeDial: View {
         }
     }
 }
-struct Monitor: View {
-    @State private var detail: DetailTarget?
-    @State private var expanded = Set<String>()
-    let state: DeckState?
+private struct SessionRow: Identifiable {
+    let provider: String
+    let agent: DeckState.Usage.Agent
+    let total: Int
+    var id: String { agent.link ?? provider + (agent.name ?? "") }
+    var active: Bool { ["running","active"].contains(agent.status ?? "") }
+    var tokens: Int? {
+        guard let input = agent.input, let output = agent.output else { return nil }
+        return input + output
+    }
+    var status: String {
+        if active { return "실행 중" }
+        return ["idle":"유휴","waiting":"승인 대기","ended":"종료","open":"열림"][agent.status ?? ""] ?? "미확인"
+    }
+}
+
+private struct SessionBudget: View {
+    @AppStorage private var amount: Int
+    @State private var entry = ""
+    let tokens: Int?
+    init(link: String, tokens: Int?) {
+        _amount = AppStorage(wrappedValue:0,"budget."+link)
+        self.tokens = tokens
+    }
     var body: some View {
-        if let state {
-            ForEach(["codex","claude","gemini"],id:\.self) { provider in
-                let usage = state.usage?.first { $0.id.lowercased() == provider }
-                let quota = state.quota?[provider]
-                VStack(alignment:.leading,spacing:5) {
-                    Label(provider.capitalized,systemImage:provider == "codex" ? "terminal" : provider == "claude" ? "sun.max" : "sparkles").font(.title2.bold()).foregroundStyle(provider == "codex" ? Color.mint : provider == "claude" ? .orange : Color(red:0.47,green:0.63,blue:1))
-                    Text("오늘 입력 \(usage?.input?.formatted() ?? "—")  ·  출력 \(usage?.output?.formatted() ?? "—")")
-                    ForEach(Array((quota?.windows ?? []).enumerated()),id:\.offset) { _, w in
-                        ProgressView(value:w.remaining,total:100) { Text("\(w.label) · \(w.remaining.formatted(.number.precision(.fractionLength(0...2))))% 남음") }
-                        if let t = w.reset { Text("초기화 \(Date(timeIntervalSince1970:t).formatted())").font(.caption) }
-                    }
-                    if let note = quota?.note { Text(note).font(.caption).foregroundStyle(.secondary) }
-                    if let agents = usage?.agents, !agents.isEmpty {
-                        let live = agents.filter { ["active","running","waiting"].contains($0.status ?? "") }
-                        Button {
-                            if expanded.contains(provider) { expanded.remove(provider) } else { expanded.insert(provider) }
-                        } label: {
-                            HStack {
-                                Text("실행 중 \(live.filter { $0.status != "waiting" }.count)개")
-                                Text("전체 \(agents.count)개").foregroundStyle(.secondary)
-                                Image(systemName:expanded.contains(provider) ? "chevron.up":"chevron.down")
-                            }.font(.subheadline.bold()).frame(minHeight:32)
-                        }
-                        LazyVGrid(columns:[GridItem(.adaptive(minimum:210),spacing:10)],spacing:10) {
-                            ForEach(Array((expanded.contains(provider) ? agents : live).enumerated()),id:\.offset) { _, a in
-                                let active = ["active","running"].contains(a.status ?? "")
-                                Button { detail = DetailTarget(provider:provider, agent:a) } label: { HStack {
-                                    Circle().fill(active ? Color.mint:.gray).frame(width:8,height:8)
-                                    Text(a.name ?? "에이전트").font(.subheadline)
-                                    Spacer()
-                                    Text(active ? "실행 중" : ["idle":"유휴","waiting":"입력 대기","ended":"종료","open":"열림"][a.status ?? ""] ?? "미확인")
-                                        .font(.caption.bold()).foregroundStyle(active ? Color.mint:.secondary)
-                                Image(systemName:"chevron.right").font(.caption2)
-                                }.padding(12).background(Color.white.opacity(0.05),in:.rect(cornerRadius:10)) }
-                            }
-                        }
-                    }
-                    if usage?.agents?.isEmpty == true { Text("감지된 에이전트 없음").font(.subheadline).foregroundStyle(.secondary) }
-                    if let note = usage?.note { Text(note).font(.caption).foregroundStyle(.secondary) }
-                }.padding().frame(maxWidth:.infinity,alignment:.leading).background(Color(red:0.084,green:0.106,blue:0.15),in:RoundedRectangle(cornerRadius:18))
+        Section("세션 일일 예산") {
+            if let tokens { LabeledContent("오늘 총 사용량",value:tokens.formatted()) }
+            HStack {
+                TextField("토큰 수 입력",text:$entry).keyboardType(.numberPad)
+                Button("저장") { if let n = Int(entry) { amount = n } }
+                    .disabled(!(1...1_000_000_000_000).contains(Int(entry) ?? 0))
+                    .buttonStyle(.bordered)
             }
-            .sheet(item:$detail) { TaskDetail(target:$0) }
-        } else { Text("Mac에 연결하면 사용량을 볼 수 있습니다.") }
+            if amount > 0 {
+                LabeledContent("설정 예산",value:amount.formatted())
+                if let tokens {
+                    LabeledContent(tokens > amount ? "초과량":"남은 예산",value:abs(amount-tokens).formatted())
+                }
+                Button("예산 해제") { amount = 0; entry = "" }
+            }
+            Text("이 iPad의 표시 기준입니다. 계정 한도나 실행에는 영향을 주지 않습니다.").font(.caption).foregroundStyle(.secondary)
+        }.onAppear { if amount > 0 { entry = String(amount) } }
+    }
+}
+
+private struct SessionTile: View {
+    let row: SessionRow
+    let color: Color
+    @AppStorage private var budget: Int
+    init(row: SessionRow,color: Color) {
+        self.row = row
+        self.color = color
+        _budget = AppStorage(wrappedValue:0,"budget."+row.id)
+    }
+    var ratio: Double? {
+        let base = budget > 0 ? budget : row.total
+        guard let n = row.tokens, base > 0 else { return nil }
+        return Double(n)/Double(base)
+    }
+    var percent: String {
+        guard let r = ratio else { return "—" }
+        if r > 0 && r < 0.001 { return "<0.1%" }
+        return (r*100).formatted(.number.precision(.fractionLength(0...1)))+"%"
+    }
+    var body: some View {
+        let statusColor: Color = row.active ? .mint : row.agent.status == "waiting" ? .orange : .gray
+        VStack(alignment:.leading,spacing:11) {
+            HStack {
+                VStack(alignment:.leading,spacing:5) {
+                    Text(row.agent.name ?? "세션").font(.title3.bold()).lineLimit(1).minimumScaleFactor(0.65)
+                    Label(row.provider.capitalized,systemImage:Monitor.symbol(row.provider)).font(.subheadline.bold()).foregroundStyle(color)
+                }
+                Spacer()
+                HStack(spacing:6) {
+                    Circle().frame(width:7,height:7)
+                    Text(row.status).font(.subheadline.bold())
+                }.fixedSize().padding(8).foregroundStyle(statusColor).background(statusColor.opacity(0.12),in:.rect(cornerRadius:9))
+            }
+            HStack(spacing:20) {
+                ZStack {
+                    Circle().stroke(.white.opacity(0.1),lineWidth:10)
+                    Circle().trim(from:0,to:min(1,ratio ?? 0))
+                        .stroke((ratio ?? 0)>1 && budget>0 ? Color.orange:color,style:StrokeStyle(lineWidth:10,lineCap:.butt))
+                        .rotationEffect(.degrees(-90))
+                    VStack(spacing:3) {
+                        Text(percent).font(.title2.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+                        Text(budget>0 ? "예산 사용":"오늘 비중").font(.caption).foregroundStyle(.secondary)
+                    }.padding(9)
+                }.frame(width:101,height:101)
+                VStack(alignment:.leading,spacing:5) {
+                    Text("오늘 사용 토큰").font(.subheadline).foregroundStyle(.secondary)
+                    Text(row.tokens?.formatted() ?? "기록 없음").font(.title2.bold()).monospacedDigit()
+                    Text(budget>0 ? "예산 "+budget.formatted() : row.provider.capitalized+" 전체 "+(row.total>0 ? row.total.formatted():"—")).font(.caption).foregroundStyle(.secondary)
+                }.lineLimit(1).minimumScaleFactor(0.58)
+            }
+            Divider()
+            HStack {
+                Image(systemName:"waveform.path.ecg")
+                Text("최근 기록")
+                Spacer()
+                if let t = row.agent.updated { Text(Date(timeIntervalSince1970:t),style:.time) }
+                Image(systemName:"chevron.right")
+            }.font(.subheadline).foregroundStyle(.secondary)
+        }.padding(17).frame(maxWidth:.infinity,alignment:.leading)
+        .background(LinearGradient(colors:[Color(red:0.09,green:0.14,blue:0.23),Monitor.panel],startPoint:.topLeading,endPoint:.bottomTrailing),in:.rect(cornerRadius:19))
+        .overlay(RoundedRectangle(cornerRadius:19).stroke(.white.opacity(0.09)))
+        .contentShape(Rectangle())
+    }
+}
+
+private struct Monitor: View {
+    let state: DeckState?
+    let width: CGFloat
+    @State private var detail: DetailTarget?
+    @State private var filter = ""
+    @State private var onlyLive = false
+    @State private var byTokens = false
+    static let panel = Color(red:0.07,green:0.11,blue:0.18)
+    let ids = ["codex","claude","gemini"]
+    static func symbol(_ id:String) -> String { id == "codex" ? "terminal" : id == "claude" ? "sun.max" : "sparkles" }
+    func tint(_ id:String) -> Color {
+        id == "codex" ? .mint : id == "claude" ? .orange : Color(red:0.6,green:0.65,blue:1)
+    }
+    var sessions: [SessionRow] {
+        var result = [SessionRow]()
+        for u in state?.usage ?? [] {
+            let id = u.id.lowercased()
+            if !filter.isEmpty && filter != id { continue }
+            let total = (u.input ?? 0) + (u.output ?? 0)
+            for agent in u.agents ?? [] {
+                let row = SessionRow(provider:id,agent:agent,total:total)
+                if !onlyLive || row.active { result.append(row) }
+            }
+        }
+        return result.sorted {
+            if byTokens && $0.tokens != $1.tokens { return ($0.tokens ?? -1) > ($1.tokens ?? -1) }
+            if $0.agent.updated == $1.agent.updated { return $0.id < $1.id }
+            return ($0.agent.updated ?? 0) > ($1.agent.updated ?? 0)
+        }
+    }
+    func account(_ id:String) -> some View {
+        let q = state?.quota?[id]
+        let color = tint(id)
+        return Button { filter = filter == id ? "" : id } label: {
+            VStack(alignment:.leading,spacing:8) {
+                Label(id.capitalized,systemImage:Self.symbol(id)).font(.headline).foregroundStyle(color)
+                if let windows = q?.windows, !windows.isEmpty {
+                    ForEach(Array(windows.enumerated()),id:\.offset) { _,w in
+                        HStack {
+                            Text(w.label)
+                            Spacer()
+                            Text(w.remaining.formatted(.number.precision(.fractionLength(0...2)))+"% 남음").bold()
+                        }.font(.subheadline)
+                        ProgressView(value:w.remaining,total:100).tint(color)
+                        if let t = w.reset { Text("초기화 "+Date(timeIntervalSince1970:t).formatted()).font(.caption).foregroundStyle(.secondary) }
+                    }
+                    if id=="claude" || id=="gemini" { Text(q?.note ?? "").font(.caption2).foregroundStyle(.secondary) }
+                } else {
+                    Text("한도 미확인").font(.subheadline.bold())
+                    Text(q?.note ?? "한도 조회 중…").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength:0)
+            }.padding(16).frame(maxWidth:.infinity,alignment:.leading)
+            .background(Self.panel,in:.rect(cornerRadius:16))
+            .overlay(RoundedRectangle(cornerRadius:16).stroke(filter==id ? color:.white.opacity(0.09)))
+        }
+    }
+    var body: some View {
+        let rows = sessions
+        let cols = width > 1020 ? 3 : width > 665 ? 2 : 1
+        VStack(alignment:.leading,spacing:10) {
+            Picker("서비스",selection:$filter) {
+                Text("전체").tag("")
+                ForEach(ids,id:\.self) { Text($0.capitalized).tag($0) }
+            }.pickerStyle(.segmented).frame(maxWidth:550).frame(maxWidth:.infinity)
+            if width > 690 {
+                HStack(alignment:.top,spacing:14) { ForEach(ids,id:\.self) { account($0) } }.fixedSize(horizontal:false,vertical:true)
+            } else {
+                ForEach(ids,id:\.self) { account($0) }
+            }
+            HStack {
+                Text("세션 \(rows.count)").font(.title3.bold())
+                Spacer()
+                Button { onlyLive.toggle() } label: {
+                    Label("실행 중만",systemImage:onlyLive ? "checkmark.circle.fill":"circle")
+                }.foregroundStyle(onlyLive ? Color.mint:.secondary)
+                Button { byTokens.toggle() } label: {
+                    Label(byTokens ? "토큰 사용량순":"최근 활동순",systemImage:"arrow.up.arrow.down")
+                }.padding(.leading,10)
+            }.font(.subheadline).frame(minHeight:42)
+            Text("원형 그래프는 서비스별 오늘 토큰 중 이 세션의 비중입니다. 상세에서 예산을 설정하면 예산 사용률로 바뀝니다.").font(.caption).foregroundStyle(.secondary)
+            if let note = state?.usage?.first(where:{$0.id==filter})?.note { Text(note).font(.caption).foregroundStyle(.secondary) }
+            if rows.isEmpty {
+                ContentUnavailableView(state == nil ? "Mac 연결 대기 중" : onlyLive ? "실행 중인 세션이 없습니다":"오늘 기록된 세션이 없습니다",systemImage:"rectangle.stack")
+            }
+            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:16),count:cols),spacing:16) {
+                ForEach(rows) { row in
+                    Button { detail = DetailTarget(provider:row.provider,agent:row.agent) } label: {
+                        SessionTile(row:row,color:tint(row.provider))
+                    }
+                }
+            }
+        }.padding(2).sheet(item:$detail) { TaskDetail(target:$0) }
     }
 }
 
@@ -477,6 +632,9 @@ private struct TaskDetail: View {
                         if let i = a.input { LabeledContent("오늘 입력 토큰",value:i.formatted()) }
                         if let o = a.output { LabeledContent("오늘 출력 토큰",value:o.formatted()) }
                     }
+                }
+                if let a = agent, let link = a.link {
+                    SessionBudget(link:link,tokens:a.input.flatMap { i in a.output.map { i + $0 } })
                 }
                 if let p = process {
                     Section("Mac 프로세스") {
