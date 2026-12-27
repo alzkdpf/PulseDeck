@@ -4,6 +4,11 @@ import Security
 import CryptoKit
 import Network
 
+struct InstalledApp: Identifiable, Decodable {
+    let id, name, alias: String
+    let image: String?
+}
+
 struct MacProcess: Decodable, Identifiable {
     let id, name, kind, started: String
     let pid, parent, memory: Int
@@ -182,6 +187,7 @@ struct Host: Identifiable {
     @Published private(set) var state: DeckState?
     @Published private(set) var online = false
     @Published private(set) var status = "Mac을 연결하세요"
+    @Published private(set) var apps: [InstalledApp]?
     @Published var processes: [MacProcess]?
     @Published var stopped: String?
     @Published var actionError: String?
@@ -236,7 +242,7 @@ struct Host: Identifiable {
         connection = nil
         pending = Data()
         online = false
-        processes = nil; stopped = nil
+        apps = nil; processes = nil; stopped = nil
         state = nil
         status = "Mac을 연결하세요"
     }
@@ -303,7 +309,7 @@ struct Host: Identifiable {
         }
     }
 
-    private struct Ack: Decodable { let ok: Bool; let error, stopped: String?; let processes: [MacProcess]? }
+    private struct Ack: Decodable { let ok: Bool; let error, stopped: String?; let processes: [MacProcess]?; let apps: [InstalledApp]? }
     private func consume(_ data: Data) -> Bool {
         let limit = 8 * 1024 * 1024
         let start = pending.endIndex
@@ -330,6 +336,7 @@ struct Host: Identifiable {
                 online = true
                 status = "연결됨"
             } else if online, let ack = try? decoder.decode(Ack.self, from: frame) {
+                if let apps = ack.apps { self.apps = apps }
                 if let list = ack.processes { processes = list }
                 if let token = ack.stopped { stopped = token }
                 if !ack.ok { actionError = ack.error ?? "실행 실패" }

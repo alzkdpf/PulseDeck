@@ -127,6 +127,37 @@ async fn action(app: App, device: Device, data: Value) -> Value {
     if app.test_mode {
         return json!({"ok":false});
     }
+    if let Some(mode @ ("listApps" | "launchApp" | "openWebsite")) = data["action"].as_str() {
+        let mode = mode.to_owned();
+        return tokio::task::spawn_blocking(move || {
+            let fail = json!({"ok":false,"error":"Mac 앱 목록 또는 실행 권한을 확인하세요."});
+            let id = data["id"].as_str().unwrap_or_default();
+            if (mode == "launchApp"
+                && (id.len() != 64 || !id.bytes().all(|c| c.is_ascii_hexdigit())))
+                || (mode == "openWebsite"
+                    && (!id.starts_with("https://")
+                        || id.len() > 2048
+                        || id.chars().any(char::is_control)))
+            {
+                return fail;
+            }
+            let Ok(exe) = std::env::current_exe() else {
+                return fail;
+            };
+            if !device.allowed() {
+                return fail;
+            }
+            Command::new(exe.parent().unwrap().join("tools/Launcher"))
+                .arg(mode)
+                .arg(id)
+                .output()
+                .ok()
+                .and_then(|o| serde_json::from_slice(&o.stdout).ok())
+                .unwrap_or(fail)
+        })
+        .await
+        .unwrap_or(json!({"ok":false}));
+    }
     if matches!(data["action"].as_str(), Some("processList" | "stopProcess")) {
         return tokio::task::spawn_blocking(move || {
             let fail = json!({"ok":false,"error":"프로세스 상태를 확인하지 못했습니다."});

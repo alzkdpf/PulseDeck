@@ -7,6 +7,8 @@ python3 tools/devices.py init
 if ! launchctl list "$label" >/dev/null 2>&1; then
   dest="$HOME/Library/Application Support/PulseDeck/runtime"
   mkdir -p "$dest/tools/bin" "$dest/Plugins"
+  /usr/bin/xcrun swiftc tools/Launcher.swift -o "$dest/tools/Launcher.new"
+  mv "$dest/tools/Launcher.new" "$dest/tools/Launcher"
   cp pulsedeck "$dest/pulsedeck.new"
   mv "$dest/pulsedeck.new" "$dest/pulsedeck"
   cp tools/live.py tools/processes.py "$dest/tools/"

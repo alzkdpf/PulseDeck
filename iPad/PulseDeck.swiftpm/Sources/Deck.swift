@@ -26,10 +26,22 @@ struct Deck: View {
     private var catalog: [(String,String)] {
         (["일상","편집","AI"].flatMap { keys[$0] ?? [] }) + [("calculator","계산기")]
     }
-    func assign(_ action: String, to slot: String) {
-        var next = assignments
-        next[profile + "/" + slot] = action
-        if let data = try? JSONEncoder().encode(next) { mappings = data }
+    @State private var editingKey: KeyTarget?
+    @AppStorage("deck.keys.v2") private var keysData = Data()
+    private var stored: [String:KeySpec] { (try? JSONDecoder().decode([String:KeySpec].self,from:keysData)) ?? [:] }
+    private var prefix: String { client.selected+"/"+profile+"/" }
+    private func configuration(_ slot:String) -> KeySpec {
+        let original = slot.hasPrefix("extra-") ? "" : slot
+        return stored[prefix+slot] ?? KeySpec(action:assignments[profile+"/"+slot] ?? original)
+    }
+    private func writeKeys(_ changes:[String:KeySpec]) {
+        guard !client.selected.isEmpty else { return }
+        var next = stored
+        for (slot,item) in changes { next[prefix+slot] = item }
+        if let data = try? JSONEncoder().encode(next) { keysData = data }
+    }
+    private var extras: Int {
+        Int(stored[prefix+"#count"]?.action ?? "") ?? 0
     }
     @AppStorage("deck.profile") var profile = "일상"
     @State private var page = CommandLine.arguments.contains("--monitor") ? "AI 모니터" : ""
@@ -44,7 +56,8 @@ struct Deck: View {
     var slots: [String] {
         let home = "terminal codex safari finder obsidian capture claude gemini monitor notes calendar calculator music settings spotlight"
         let layouts = ["일상":home,"미디어":"music playPause mute safari capture notes","시스템":"monitor settings terminal finder calculator spotlight nextWindow capture mute calendar"]
-        return layouts[profile]?.split(separator:" ").map(String.init) ?? keys[profile]?.map(\.0) ?? []
+        let base = layouts[profile]?.split(separator:" ").map(String.init) ?? keys[profile]?.map(\.0) ?? []
+        return base + (0..<extras).map { "extra-"+String($0) }
     }
     func tint(_ id:String) -> Color {
         switch id {
@@ -91,6 +104,13 @@ struct Deck: View {
                         }.padding(.horizontal).frame(height:46).background(panel,in:.rect(cornerRadius:13))
                     }
                     if page.isEmpty {
+                        if editing {
+                            Button {
+                                editingKey = KeyTarget(id:"extra-"+String(extras),host:client.selected,initial:KeySpec(action:""))
+                            } label: {
+                                Image(systemName:"plus.square").font(.title2).frame(width:44,height:44)
+                            }.accessibilityLabel("키 추가")
+                        }
                         Button { editing.toggle(); dragging = nil } label: {
                             Label(editing ? "완료":"편집",systemImage:editing ? "checkmark":"pencil")
                                 .fixedSize().padding(.horizontal).frame(height:46)
@@ -161,6 +181,20 @@ struct Deck: View {
         }
         .background(LinearGradient(colors:[Color(red:0.08,green:0.14,blue:0.19),Color(red:0.04,green:0.05,blue:0.075)],startPoint:.topLeading,endPoint:.center).ignoresSafeArea())
         .preferredColorScheme(.dark).buttonStyle(.plain).tint(mint)
+            .onChange(of:client.online,initial:true) { _,online in
+                if online { client.send("listApps") }
+            }
+            .onChange(of:client.selected) { _,_ in editingKey = nil; dragging = nil; editing = false }
+            .sheet(item:$editingKey) { target in
+                KeyEditor(initial:target.initial,catalog:catalog) { value in
+                    guard target.host == client.selected else { return }
+                    if target.id == "extra-"+String(extras) {
+                        if !value.action.isEmpty { writeKeys([target.id:value,"#count":KeySpec(action:String(extras+1))]) }
+                    } else if extras>0 && target.id == "extra-"+String(extras-1) && value.action.isEmpty {
+                        writeKeys([target.id:value,"#count":KeySpec(action:String(extras-1))])
+                    } else { writeKeys([target.id:value]) }
+                }
+            }
             .sheet(isPresented:$pairing) { PairSheet().environmentObject(client) }
             .alert("실행 결과", isPresented:Binding(get:{ client.actionError != nil },set:{ if !$0 { client.actionError = nil } })) {
                 Button("확인") { client.actionError = nil }
@@ -228,46 +262,49 @@ struct Deck: View {
         }.padding(18).background(panel,in:.rect(cornerRadius:22)).disabled(!client.online || editing)
 
     }
-    private func configuredKey(_ key: (String, String)) -> some View {
-        let action = assignments[profile + "/" + key.0] ?? key.0
+    private func perform(_ spec:KeySpec, down:Bool) {
+        guard !editing, client.online else { return }
+        let action = spec.action
+        if spec.app {
+            if down { client.send("launchApp",id:String(action.dropFirst(4))) }
+        } else if spec.web {
+            if down && spec.valid { client.send("openWebsite",id:String(action.dropFirst(4))) }
+        } else if let plugin = client.state?.plugins?.first(where:{$0.id == action}), plugin.online != false {
+            client.send("plugin",id:plugin.id,down:down)
+        } else if down && catalog.contains(where:{$0.0 == action}) { client.send(action) }
+    }
+    private func configuredKey(_ key: (String,String)) -> some View {
+        let spec = configuration(key.0)
+        let action = spec.action
         let plugin = client.state?.plugins?.first { $0.id == action }
         let builtin = catalog.first { $0.0 == action }
-        let title = plugin?.title ?? builtin?.1 ?? "연결 안 됨"
-        let pad = Pad(title: title, image: plugin?.image, color: tint(action), symbol: icons[action] ?? "puzzlepiece.extension") { down in
-            guard !editing else { return }
-            if let plugin, plugin.online != false {
-                client.send("plugin", id: plugin.id, down: down)
-            } else if builtin != nil && down {
-                client.send(action)
-            }
-        }
-        .id(action)
-        .disabled(editing || !client.online || plugin?.online == false)
+        let app = spec.app ? client.apps?.first { "app:"+$0.id == action } : nil
+        let site = spec.web ? URL(string:String(action.dropFirst(4)))?.host : nil
+        let base = app?.name ?? site ?? plugin?.title ?? builtin?.1
+        let fallback = spec.fallback.isEmpty ? "연결 안 됨" : spec.fallback
+        let title = action.isEmpty ? (editing ? "키 추가":"") : spec.title.isEmpty ? (base ?? fallback) : spec.title
+        let custom = spec.color > 0 && KeySpec.palette.indices.contains(spec.color)
+        let color = custom ? KeySpec.palette[spec.color] : tint(action)
+        let symbol = spec.web ? "globe" : spec.app ? "app" : icons[action] ?? "puzzlepiece.extension"
+        let pad = Pad(title:title,image:app?.image ?? plugin?.image,color:color,symbol:action.isEmpty ? "plus" : symbol) { down in
+            perform(spec,down:down)
+        }.id(action)
+         .disabled(editing || !client.online || plugin?.online == false || action.isEmpty)
+         .overlay(RoundedRectangle(cornerRadius:21).stroke(custom ? color.opacity(0.8):.clear,lineWidth:2))
+         .opacity(action.isEmpty && !editing ? 0.12 : 1)
         return Group {
             if editing {
-                Menu {
-                    ForEach(catalog, id: \.0) { option in
-                        Button(option.1) { assign(option.0, to: key.0) }
-                    }
-                    Section("플러그인") {
-                        ForEach(client.state?.plugins ?? []) { item in
-                            Button(item.title ?? item.id) { assign(item.id, to: key.0) }
-                        }
-                    }
+                Button {
+                    editingKey = KeyTarget(id:key.0,host:client.selected,initial:spec)
                 } label: {
-                    ZStack(alignment: .topTrailing) {
-                        pad.allowsHitTesting(false)
-                        Image(systemName: "pencil.circle.fill").font(.title2).foregroundStyle(mint).padding(12)
-                    }
-                }.accessibilityLabel("동작 변경 " + title)
+                    pad.allowsHitTesting(false).overlay(alignment:.topTrailing) {
+                        Image(systemName:"pencil.circle.fill").font(.title2).foregroundStyle(mint).padding(12)
+                    }.contentShape(Rectangle())
+                }.accessibilityLabel("동작 변경 "+title)
                 .onDrag { dragging = key.0; return NSItemProvider(object:key.0 as NSString) }
                 .dropDestination(for:String.self) { items,_ in
                     guard let from = dragging, items.first == from, slots.contains(from), from != key.0 else { return false }
-                    var next = assignments
-                    let path = profile + "/"
-                    next[path + key.0] = next[path + from] ?? from
-                    next[path + from] = action
-                    if let data = try? JSONEncoder().encode(next) { mappings = data }
+                    writeKeys([from:spec,key.0:configuration(from)])
                     dragging = nil
                     return true
                 }
@@ -678,5 +715,136 @@ private struct TaskDetail: View {
                 try? await Task.sleep(nanoseconds:4_000_000_000)
             }
         }
+    }
+}
+
+private struct KeySpec: Codable {
+    var action: String
+    var title = ""
+    var color = 0
+    var fallback = ""
+    static let palette: [Color] = [.secondary,.mint,.cyan,.blue,.purple,.pink,.orange,.yellow]
+    var web: Bool { action.hasPrefix("web:") }
+    var app: Bool { action.hasPrefix("app:") }
+    var valid: Bool {
+        if !web { return true }
+        let address = String(action.dropFirst(4))
+        guard address.hasPrefix("https://"), address.utf8.count <= 2048,
+              !address.contains("\\"),address.rangeOfCharacter(from:.whitespacesAndNewlines)==nil,
+              let url = URL(string:address), url.host?.isEmpty == false else { return false }
+        return url.user == nil && url.password == nil
+    }
+}
+private struct KeyTarget: Identifiable {
+    let id: String
+    let host: String
+    let initial: KeySpec
+}
+private struct KeyEditor: View {
+    @EnvironmentObject var client: Client
+    @Environment(\.dismiss) private var dismiss
+    let catalog: [(String,String)]
+    let save: (KeySpec)->Void
+    @State private var spec: KeySpec
+    @State private var tab = 0
+    @State private var search = ""
+    @State private var address = "https://"
+    init(initial: KeySpec, catalog: [(String,String)], save:@escaping (KeySpec)->Void) {
+        self.catalog = catalog
+        self.save = save
+        _spec = State(initialValue:initial)
+        if initial.web {
+            _tab = State(initialValue:1)
+            _address = State(initialValue:String(initial.action.dropFirst(4)))
+        }
+    }
+    private var label: String {
+        if spec.web { return URL(string:address)?.host ?? "웹사이트" }
+        if let builtin = catalog.first(where:{$0.0 == spec.action}) { return builtin.1 }
+        return spec.fallback.isEmpty ? "빈 키" : spec.fallback
+    }
+    func select(_ action: String,_ name: String) {
+        spec.action = action
+        spec.fallback = name
+    }
+    func choice(_ id:String,_ name:String,_ image:String? = nil) -> some View {
+        Button {
+            select(id,name)
+        } label: {
+            HStack(spacing:14) {
+                if let image,let tail = image.split(separator:",").last,let data = Data(base64Encoded:String(tail)),let bitmap = UIImage(data:data) {
+                    Image(uiImage:bitmap).resizable().frame(width:36,height:36)
+                } else { Image(systemName:"square.grid.2x2").frame(width:36) }
+                Text(name).foregroundStyle(.primary)
+                Spacer()
+                if spec.action == id { Image(systemName:"checkmark.circle.fill").foregroundStyle(.mint) }
+            }.frame(minHeight:44).contentShape(Rectangle())
+        }
+    }
+    var body: some View {
+        NavigationStack {
+            VStack(spacing:14) {
+                Picker("종류",selection:$tab) {
+                    Text("Mac 앱").tag(0)
+                    Text("웹사이트").tag(1)
+                    Text("기본 동작").tag(2)
+                    Text("플러그인").tag(3)
+                }.pickerStyle(.segmented).padding(.horizontal)
+                HStack {
+                    Text("선택").foregroundStyle(.secondary)
+                    Text(label).lineLimit(1).bold()
+                    Spacer()
+                    Button("빈 키로 변경") { save(KeySpec(action:"")); dismiss() }.foregroundStyle(.orange)
+                }.padding(.horizontal)
+                TextField("표시 이름 · 기본값은 \(label)",text:$spec.title).textFieldStyle(.roundedBorder).padding(.horizontal)
+                HStack(spacing:12) {
+                    ForEach(KeySpec.palette.indices,id:\.self) { i in
+                        Button { spec.color = i } label: {
+                            Circle().fill(KeySpec.palette[i]).frame(width:29,height:29)
+                                .overlay { if spec.color == i { Image(systemName:"checkmark").bold().foregroundStyle(.white) } }
+                                .frame(minHeight:40)
+                        }.accessibilityLabel(["자동","민트","하늘","파랑","보라","분홍","주황","노랑"][i])
+                    }
+                }
+                if tab == 0 {
+                    HStack {
+                        TextField("설치된 앱 검색",text:$search).textFieldStyle(.roundedBorder).autocorrectionDisabled()
+                        Button("새로고침",systemImage:"arrow.clockwise") { client.send("listApps") }.disabled(!client.online)
+                    }.padding(.horizontal)
+                }
+                List {
+                    if tab == 0 {
+                        if let apps = client.apps {
+                            let matches = apps.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.alias.localizedCaseInsensitiveContains(search) }
+                            if matches.isEmpty { Text("검색 결과 없음") }
+                            ForEach(matches) { item in choice("app:"+item.id,item.name,item.image) }
+                        } else {
+                            Text(client.online ? "Mac 앱 목록을 가져오는 중…":"Mac에 연결해 주세요.")
+                        }
+                    } else if tab == 1 {
+                        Section("HTTPS 주소") {
+                            TextField("https://example.com",text:$address)
+                                .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                                .onChange(of:address) { _,value in select("web:"+value,"웹사이트") }
+                            if !spec.web || !spec.valid { Text("로그인 정보가 없는 HTTPS 주소를 입력하세요.").foregroundStyle(.orange) }
+                        }
+                    } else if tab == 2 {
+                        ForEach(catalog,id:\.0) { item in choice(item.0,item.1) }
+                    } else {
+                        if (client.state?.plugins ?? []).isEmpty { Text("연결된 플러그인 없음") }
+                        ForEach(client.state?.plugins ?? []) { item in choice(item.id,item.title ?? item.id,item.image) }
+                    }
+                }
+            }.navigationTitle("키 편집").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) { Button("취소") { dismiss() } }
+                ToolbarItem(placement:.confirmationAction) {
+                    Button("저장") {
+                        spec.title = String(spec.title.trimmingCharacters(in:.whitespacesAndNewlines).prefix(40))
+                        save(spec); dismiss()
+                    }.disabled(!spec.valid || (tab == 1 && !spec.web) || spec.action.isEmpty)
+                }
+            }
+        }.buttonStyle(.automatic)
     }
 }
