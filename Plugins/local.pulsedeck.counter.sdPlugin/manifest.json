@@ -1,0 +1,20 @@
+{
+  "UUID": "local.pulsedeck.counter",
+  "Name": "Pulse Counter",
+  "Author": "Pulse Deck",
+  "Description": "Count presses using Stream Deck WebSocket events.",
+  "Icon": "counter",
+  "Version": "1.0.0.0",
+  "SDKVersion": 2,
+  "Software": {"MinimumVersion": "6.6"},
+  "OS": [{"Platform": "mac", "MinimumVersion": "13"}],
+  "CodePath": "counter.mjs",
+  "Nodejs": {"Version": "22"},
+  "Actions": [{
+    "UUID": "local.pulsedeck.counter.increment",
+    "Name": "Counter",
+    "Icon": "counter",
+    "Controllers": ["Keypad"],
+    "States": [{"Image": "counter", "Title": "Count 0"}]
+  }]
+}

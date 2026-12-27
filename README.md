@@ -1,0 +1,49 @@
+# Pulse Deck · 네이티브 iPad 전용
+
+## 처음 연결하기
+
+Mac에서 Python 3와 OpenSSL 3가 필요합니다. Rust 도구 모음을 설치하고 먼저 아래 빌드 명령으로 Mac 실행 파일을 만드세요. iPadOS 17 이상에서 [앱 설치 안내](iPad/README.md)를 따르세요.
+
+1. Mac에서 Register.command를 열고 iPad 이름과 Mac의 사설 IPv4 주소를 확인합니다. 기기마다 새로 발급하세요.
+2. Finder에서 선택된 .pulsedeck 파일을 AirDrop으로 해당 iPad에 보내고 파일 앱에 저장합니다. 암호는 Mac 화면에서 직접 읽어 iPad에 입력합니다. 암호는 다시 표시되지 않습니다.
+3. Mac에서 Start.command를 실행합니다. iPad에서 앱을 열고 로컬 네트워크 접근을 허용한 뒤 등록 파일을 가져오고 암호를 입력합니다. 첫 연결에서 해당 인증서가 이 앱의 키체인 값에 연결됩니다.
+4. Finder 키로 연결을 확인하고 양쪽의 전송용 파일을 삭제합니다. Mac에서 기기를 해지하려면 Devices.command를 열어 ID를 입력하세요. 서버를 멈추려면 Stop.command를 실행하세요.
+
+## 접속 정책
+
+- 외부 제어는 사설 IPv4의 TCP 8744에서 TLS 1.3과 상호 인증으로 처리합니다. 브라우저 접속과 과거 QR 키는 지원하지 않습니다. 플러그인 통신은 Mac 루프백 전용입니다.
+- Mac은 인증서 체인, 등록된 인증서 지문, 만료 시각, 첫 기기 연결 값을 검사합니다. 해지하면 이미 연결된 세션도 종료합니다. 이미 시작된 Mac 작업은 계속될 수 있습니다.
+- 등록 파일과 암호를 모두 가진 사람이 먼저 접속하면 그 기기에 연결됩니다. 하드웨어 증명은 사용하지 않습니다. 파일을 다른 사람에게 전달했거나 암호를 잃었거나 키체인 값이 사라졌다면 해지하고 새로 발급하세요.
+- 기기 인증서 유효기간은 365일입니다. Mac의 인증서와 등록 데이터는 ~/.config/pulsedeck/tls 아래에 있습니다. 다른 Mac에는 별도로 등록하세요.
+- 단축키는 macOS 손쉬운 사용과 자동화 권한이 필요할 수 있습니다. [플러그인 안내](PLUGINS.md)를 확인하세요. 기본 카운터는 Node.js 22.4 이상이 필요합니다.
+
+## 빌드와 검증
+
+```sh
+cargo build --release --locked
+cp target/release/pulsedeck .
+cargo test --locked
+python3 tools/test-mtls.py
+```
+
+통합 테스트는 임시 인증서와 루프백에서 실행됩니다. 실행 전에 서버를 중지하세요.
+
+## 수집 범위
+
+- 현재 Mac의 로컬 CLI 세션 기록을 30초마다 읽습니다. 최근 5분의 이벤트로 활동을 추정합니다. 종료 이벤트가 없는 오래된 세션은 유휴로 표시합니다. 캐시 입력이 포함되어 구독 한도와 토큰 수는 비례하지 않습니다. 브라우저 사용량과 다른 Mac의 로그는 포함되지 않습니다.
+- 계정 한도는 3분 간격으로 갱신합니다. Codex CLI는 로그인된 앱 서버에서 조회합니다. Claude Code는 상태 표시줄의 마지막 유효한 5시간 및 주간 데이터를 각 초기화 시각까지 표시합니다. 새 세션에서 응답을 받은 뒤 확인하세요. 아래 명령으로 기존 상태 표시줄 설정을 복원할 수 있습니다.
+- Gemini는 Antigravity CLI의 agy usage --json으로 공유 한도를 확인합니다. 별도 Mac은 brew install --cask antigravity-cli 후 agy login을 실행하세요. 자동 조회 실패 시 수동 파일은 15분간 유효합니다.
+- 대화 본문을 iPad로 보내지 않습니다. Claude Code의 로컬 세션과 기록, Gemini CLI 기록과 Antigravity CLI 1.6의 로컬 단계 메타데이터를 집계합니다. 웹과 다른 기기의 토큰은 포함하지 않습니다. 세션 상태가 없는 기록은 최근 5분 활동으로 추정합니다. CLI 형식이 바뀌면 일부 누락될 수 있습니다.
+- Start.command는 실행 파일, 플러그인 및 수집기를 ~/Library/Application Support/PulseDeck/runtime에 복사합니다. 변경 후 Stop.command 및 Start.command로 재시작하세요. 실행 로그는 해당 폴더의 server.log입니다.
+
+```sh
+python3 tools/quota-input.py uninstall-claude
+python3 tools/quota-input.py install-claude
+python3 tools/quota-input.py gemini < quota.json
+```
+
+각 명령은 순서대로 복원, 설치, Gemini 가져오기를 수행합니다. 필요한 명령 한 줄만 실행하세요.
+
+### 프로세스와 세션
+프로세스 탭은 현재 Mac 계정의 프로세스 목록을 열려 있는 동안 5초 간격으로 조회합니다. 이름이나 PID로 검색하고 CPU나 메모리 순으로 정렬할 수 있습니다. 잠금 표시가 없는 항목은 상세 화면에서 확인 후 종료 요청(SIGTERM)을 보낼 수 있습니다. 저장 전 내용이 사라질 수 있으며 강제 종료로 재시도하지 않습니다.
+AI 모니터에서 전체 목록을 펼친 뒤 세션을 탭하세요. Claude Code 세션 등록 정보나 Codex 및 Antigravity의 열린 파일로 연결되는 단독 프로세스만 세션 종료를 지원합니다. 공유 프로세스, 종료된 기록, 연결이 불명확한 항목은 조회만 가능합니다.

@@ -1,0 +1,17 @@
+[package]
+name = "pulsedeck"
+version = "0.3.0"
+edition = "2024"
+
+[dependencies]
+axum = { version="0.8", features=["ws"] }
+tokio = { version = "1", features = ["full"] }
+serde_json = "1"
+chrono = "0.4"
+sysinfo = { version = "0.37", default-features = false, features = ["system"] }
+base64 = "0.22"
+rand = "0.9"
+tokio-rustls = { version="0.26", default-features=false, features=["ring"] }
+sha2 = "0.10"
+tokio-util = { version="0.7", features=["codec"] }
+futures-util = { version="0.3", features=["sink"] }
