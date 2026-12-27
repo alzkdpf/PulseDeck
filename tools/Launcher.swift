@@ -23,6 +23,7 @@ func launch(_ url: URL) -> Never {
 }
 if mode == "openWebsite" {
     guard target.utf8.count <= 2048, target.hasPrefix("https://"),
+          !target.dropFirst(8).prefix(while: { !"?#".contains($0) }).contains("://"),
           !target.contains("\\"), target.rangeOfCharacter(from:.whitespacesAndNewlines) == nil,
           let u = URL(string:target), u.host?.isEmpty == false, u.user == nil, u.password == nil
     else { reply(["ok":false,"error":"로그인 정보가 없는 HTTPS 주소만 지원합니다."]) }

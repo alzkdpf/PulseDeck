@@ -726,10 +726,17 @@ private struct KeySpec: Codable {
     static let palette: [Color] = [.secondary,.mint,.cyan,.blue,.purple,.pink,.orange,.yellow]
     var web: Bool { action.hasPrefix("web:") }
     var app: Bool { action.hasPrefix("app:") }
+    static func website(_ raw:String) -> String {
+        let value = raw.trimmingCharacters(in:.whitespacesAndNewlines)
+        if value.lowercased().hasPrefix("https://") { return "https://" + value.dropFirst(8) }
+        if value.isEmpty || value.contains("://") || value.hasPrefix("/") { return value }
+        return "https://" + value
+    }
     var valid: Bool {
         if !web { return true }
         let address = String(action.dropFirst(4))
         guard address.hasPrefix("https://"), address.utf8.count <= 2048,
+              !address.dropFirst(8).prefix(while: { !"?#".contains($0) }).contains("://"),
               !address.contains("\\"),address.rangeOfCharacter(from:.whitespacesAndNewlines)==nil,
               let url = URL(string:address), url.host?.isEmpty == false else { return false }
         return url.user == nil && url.password == nil
@@ -748,7 +755,7 @@ private struct KeyEditor: View {
     @State private var spec: KeySpec
     @State private var tab = 0
     @State private var search = ""
-    @State private var address = "https://"
+    @State private var address = ""
     init(initial: KeySpec, catalog: [(String,String)], save:@escaping (KeySpec)->Void) {
         self.catalog = catalog
         self.save = save
@@ -759,7 +766,7 @@ private struct KeyEditor: View {
         }
     }
     private var label: String {
-        if spec.web { return URL(string:address)?.host ?? "웹사이트" }
+        if spec.web { return URL(string:KeySpec.website(address))?.host ?? "웹사이트" }
         if let builtin = catalog.first(where:{$0.0 == spec.action}) { return builtin.1 }
         return spec.fallback.isEmpty ? "빈 키" : spec.fallback
     }
@@ -825,7 +832,7 @@ private struct KeyEditor: View {
                         Section("HTTPS 주소") {
                             TextField("https://example.com",text:$address)
                                 .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                                .onChange(of:address) { _,value in select("web:"+value,"웹사이트") }
+                                .onChange(of:address) { _,value in select("web:"+KeySpec.website(value),"웹사이트") }
                             if !spec.web || !spec.valid { Text("로그인 정보가 없는 HTTPS 주소를 입력하세요.").foregroundStyle(.orange) }
                         }
                     } else if tab == 2 {
