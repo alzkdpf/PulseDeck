@@ -18,7 +18,12 @@ import sys
 import tempfile
 
 ROOT = Path(os.environ.get("PULSE_TLS_DIR", "~/.config/pulsedeck/tls")).expanduser().resolve()
-OPENSSL = next((s for s in ("/opt/homebrew/bin/openssl", "/usr/local/opt/openssl@3/bin/openssl", shutil.which("openssl")) if s and os.path.isfile(s)), "openssl")
+OPENSSL = next((s for s in (
+    "/opt/homebrew/opt/openssl@3/bin/openssl",
+    "/usr/local/opt/openssl@3/bin/openssl",
+    "/opt/homebrew/bin/openssl",
+    shutil.which("openssl"),
+) if s and os.path.isfile(s)), "openssl")
 REGISTRY = ROOT / "registry.json"
 MATERIAL = ("ca.key", "ca.pem", "server.key", "server.pem")
 

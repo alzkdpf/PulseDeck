@@ -13,24 +13,39 @@ if [ -e "$install_dir" ] || [ -L "$install_dir" ]; then
   exit 1
 fi
 
-if ! command -v brew >/dev/null 2>&1; then
-  printf '%s\n' 'Homebrew를 설치하고 터미널에서 brew를 사용할 수 있게 설정하세요.' >&2
+if ! /usr/bin/xcrun --sdk macosx swiftc --version >/dev/null 2>&1; then
+  /usr/bin/xcode-select --install || :
+  printf '%s\n' 'macOS 명령줄 도구 설치 창에서 설치를 마친 뒤 이 명령을 다시 실행하세요.' >&2
   exit 1
 fi
-
-if ! xcrun swiftc --version >/dev/null 2>&1; then
-  printf '%s\n' 'Xcode를 설치하고 처음 실행할 때 필요한 구성 요소 설치를 마치세요.' >&2
-  exit 1
-fi
-
-brew install python openssl@3 rust
-PATH="$(brew --prefix openssl@3)/bin:$PATH"
-export PATH
 
 mkdir -p "$HOME/Applications"
 staging_dir=$(mktemp -d "$HOME/Applications/.pulsedeck.XXXXXXXX")
 trap 'rm -rf "$staging_dir"' EXIT
 trap 'exit 1' HUP INT TERM
+
+find_brew() {
+  command -v brew && return
+  for candidate in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+    if [ -x "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return
+    fi
+  done
+  return 1
+}
+
+if ! brew_bin=$(find_brew); then
+  printf '%s\n' 'Homebrew 공식 설치 프로그램을 시작합니다. Mac 관리자 인증이 필요할 수 있습니다.'
+  curl -fL --retry 3 -o "$staging_dir/homebrew.sh" \
+    https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh
+  /bin/bash "$staging_dir/homebrew.sh"
+  brew_bin=$(find_brew)
+fi
+
+"$brew_bin" install python openssl@3 rust
+PATH="$("$brew_bin" --prefix openssl@3)/bin:$("$brew_bin" --prefix)/bin:$PATH"
+export PATH
 
 curl -fL --retry 3 -o "$staging_dir/source.tar.gz" \
   https://codeload.github.com/alzkdpf/PulseDeck/tar.gz/refs/heads/main
