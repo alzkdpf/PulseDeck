@@ -129,9 +129,15 @@ tail -n 0 -F "$HOME/Library/Application Support/PulseDeck/runtime/server.log" |
 데스크탑 보기만 실패한다면 Mac의 **시스템 설정 → 키보드 → 키보드 단축키 → Mission Control**에서 **데스크탑 보기**가 F11로 설정되어 있는지도 확인하세요.
 
 - `mac-control: checkMacControls:`는 창 조회 권한 검사 결과입니다. 창 조회 성공과 단축키 입력 성공은 별도로 확인합니다.
+- 서버는 진단 요청을 받는 즉시 `request received`를 기록합니다. iPad는 검사 중 **진단 중**을 표시하고, 연결이 없거나 응답을 받지 못하면 이유를 알려줍니다.
 - `System Events accepted the shortcut`은 AppleScript가 입력 요청을 완료했다는 뜻입니다. 화면이 그대로라면 해당 줄과 누른 키 이름을 확인해 주세요.
 - 앱 전환에서 **전환 대상이 활성화되지 않았습니다**가 출력되면 앱 열기 요청이 끝난 뒤에도 대상 앱이 앞에 오지 않은 경우입니다.
-- 키를 눌러도 로그가 없으면 iPad에서 연결된 Mac 이름을 확인하세요. 로그는 제어 대상 Mac에 기록됩니다.
+- 새 서버를 시작하면 로그에 `mac-control: diagnostics ready`가 기록됩니다. 이 줄이나 `request received`가 없다면 iPad에서 연결된 Mac 이름을 확인하고 아래 명령으로 해당 Mac의 서버와 최근 로그를 확인하세요. 로그는 제어 대상 Mac에 기록됩니다.
+
+```sh
+launchctl list local.pulsedeck.ipad
+tail -n 30 "$HOME/Library/Application Support/PulseDeck/runtime/server.log"
+```
 
 이전 설치에서 Rust의 `default_provider()`에 대한 `warning: use of deprecated function`이 표시되어도, 뒤에 서버 실행 완료 문구가 나오면 설치가 성공한 것입니다.
 

@@ -330,6 +330,7 @@ struct Host: Identifiable {
     @Published var processes: [MacProcess]?
     @Published var stopped: String?
     @Published var actionError: String?
+    @Published private(set) var checkingMacControls = false
     private var connection: NWConnection?
     private var tunnel: USBTunnel?
     private var timer: Task<Void, Never>?
@@ -337,6 +338,8 @@ struct Host: Identifiable {
     private var ping: (id: UInt64, time: TimeInterval)?
     private var pingID: UInt64 = 0
     private var previousNetworkSample: UInt64?
+    private var controlRequest: String?
+    private var controlTimeout: Task<Void,Never>?
     private let keyError = "키체인에 접근할 수 없습니다. 잠금을 해제한 뒤 다시 시도하세요."
 
     init() { if let list = Credential.read() { refresh(list) } }
@@ -386,6 +389,9 @@ struct Host: Identifiable {
     }
 
     func stop() {
+        if checkingMacControls {
+            finishMacControlCheck("권한 진단 중 Mac 연결이 끊겼습니다.")
+        }
         timer?.cancel()
         timer = nil
         connection?.cancel()
@@ -482,7 +488,7 @@ struct Host: Identifiable {
         }
     }
 
-    private struct Ack: Decodable { let ok: Bool; let error, stopped, controlStatus: String?; let pong: UInt64?; let processes: [MacProcess]?; let apps: [InstalledApp]? }
+    private struct Ack: Decodable { let ok: Bool; let error, stopped, controlStatus, controlRequest: String?; let pong: UInt64?; let processes: [MacProcess]?; let apps: [InstalledApp]? }
     private func consume(_ data: Data) -> Bool {
         let limit = 8 * 1024 * 1024
         let start = pending.endIndex
@@ -526,7 +532,10 @@ struct Host: Identifiable {
                 if let apps = ack.apps { self.apps = apps }
                 if let list = ack.processes { processes = list }
                 if let token = ack.stopped { stopped = token }
-                if let result = ack.controlStatus { actionError = result }
+                if let result = ack.controlStatus,
+                   checkingMacControls && (ack.controlRequest == nil || ack.controlRequest == controlRequest) {
+                    finishMacControlCheck(result)
+                }
                 if !ack.ok { actionError = ack.error ?? "실행 실패" }
             } else { return false }
             cursor = newline + 1
@@ -534,6 +543,31 @@ struct Host: Identifiable {
         }
         if cursor > start { pending = Data(pending[cursor...]) }
         return pending.count <= limit
+    }
+
+    func checkMacControls() {
+        guard !checkingMacControls else { return }
+        guard online, let connection else {
+            actionError = "Mac이 연결되어 있지 않습니다. 상단에서 제어할 Mac을 선택하세요."
+            return
+        }
+        let request = UUID().uuidString
+        controlRequest = request
+        checkingMacControls = true
+        write(["action":"checkMacControls","id":request],to:connection)
+        controlTimeout = Task { [weak self] in
+            try? await Task.sleep(for:.seconds(13))
+            guard !Task.isCancelled, let self, self.controlRequest == request else { return }
+            self.finishMacControlCheck("Mac에서 권한 진단 응답을 받지 못했습니다. 연결된 Mac 이름과 그 Mac의 server.log를 확인하세요.")
+        }
+    }
+
+    private func finishMacControlCheck(_ message: String) {
+        controlTimeout?.cancel()
+        controlTimeout = nil
+        controlRequest = nil
+        checkingMacControls = false
+        actionError = message
     }
 
     private func probeConnection() {

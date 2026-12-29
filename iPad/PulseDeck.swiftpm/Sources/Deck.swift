@@ -253,17 +253,23 @@ struct Deck: View {
                     HStack {
                         Text("Mac 제어").font(.headline)
                         Spacer()
-                        Button { client.send("checkMacControls") } label: {
-                            Label("권한 진단",systemImage:"stethoscope").font(.caption)
-                        }.foregroundStyle(mint)
+                        Button { client.checkMacControls() } label: {
+                            if client.checkingMacControls {
+                                HStack(spacing:6) {
+                                    ProgressView().controlSize(.small)
+                                    Text("진단 중").font(.caption)
+                                }
+                            } else {
+                                Label("권한 진단",systemImage:"stethoscope").font(.caption)
+                            }
+                        }.foregroundStyle(mint).disabled(editing || client.checkingMacControls)
                     }
                     LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:3),spacing:8) {
                         ForEach(macKeys,id:\.0) { action,title,symbol in
                             macControl(action, title:title, symbol:symbol)
                         }
-                    }
+                    }.disabled(editing || !client.online)
                 }.padding(14).frame(maxWidth:.infinity,alignment:.leading).background(panel,in:.rect(cornerRadius:18))
-                    .disabled(editing || !client.online)
                 VStack(alignment:.leading,spacing:12) {
                     Text("내 단축키").font(.headline)
                     LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:width >= 680 ? 2 : 3),spacing:8) {

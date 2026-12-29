@@ -246,7 +246,7 @@ async fn action(app: App, device: Device, data: Value) -> Value {
             Err(_) => "권한 확인 시간이 초과되었습니다. Mac에 승인 창이 열려 있는지 확인하세요.".into(),
         };
         eprintln!("mac-control: checkMacControls: {message}");
-        return json!({"ok":true,"controlStatus":message});
+        return json!({"ok":true,"controlStatus":message,"controlRequest":data["id"].as_str()});
     }
     if let Some(mode @ ("switchApp" | "hideApps" | "restoreApps")) = data["action"].as_str() {
         let mode = mode.to_owned();
@@ -541,6 +541,7 @@ async fn main() -> io::Result<()> {
             }
         });
     }
+    eprintln!("mac-control: diagnostics ready");
     eprintln!("PulseDeck ready");
     usb::serve(usb::MUX_SOCKET.into(), acceptor, root, app).await
 }

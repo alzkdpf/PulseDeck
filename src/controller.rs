@@ -94,6 +94,10 @@ pub async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                 if !device.allowed(){break}
                 alive=Instant::now();
                 let Ok(data)=serde_json::from_str::<Value>(&raw) else{break};
+                let diagnostic = data["action"] == "checkMacControls";
+                if diagnostic {
+                    eprintln!("mac-control: checkMacControls: request received");
+                }
                 if data["action"]=="plugin"{
                     let ok=match (data["id"].as_str(),data["down"].as_bool()){
                         (Some(id),Some(down))=>pressed.change(id,down),
@@ -102,6 +106,9 @@ pub async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                     json!({"ok":ok}).to_string()
                 }else{
                     if tx.try_send(data).is_ok(){continue}
+                    if diagnostic {
+                        eprintln!("mac-control: checkMacControls: request queue full");
+                    }
                     json!({"ok":false,"error":"대기 중인 작업이 많습니다."}).to_string()
                 }
             }
