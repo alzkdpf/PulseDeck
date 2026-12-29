@@ -1,8 +1,32 @@
 # Pulse Deck · 네이티브 iPad 전용
 
-## 처음 연결하기
+## 새 Mac에 서버 설치하기
 
-Mac에서 Python 3와 OpenSSL 3가 필요합니다. Rust 도구 모음을 설치하고 먼저 아래 빌드 명령으로 Mac 실행 파일을 만드세요. iPadOS 17 이상에서 [앱 설치 안내](iPad/README.md)를 따르세요.
+Mac에 Xcode를 설치하고 처음 실행할 때 필요한 구성 요소 설치를 마치세요. 서버를 시작할 때 Xcode의 Swift 컴파일러를 사용합니다. 아래 명령은 Homebrew가 설치된 Mac의 터미널에서 실행합니다.
+
+```sh
+brew install python openssl@3 rust
+export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+openssl version
+git clone https://github.com/alzkdpf/PulseDeck.git
+cd PulseDeck
+cargo build --release --locked
+cp target/release/pulsedeck .
+./Start.command
+```
+
+`openssl version` 출력에서 OpenSSL 3인지 확인하세요. `Start.command`에 서버가 실행 중이라고 표시되면 아래 USB 등록 단계로 넘어갑니다. 이후에는 같은 폴더에서 `./Start.command`로 시작하고 `./Stop.command`로 중지할 수 있습니다.
+
+### USB로 처음 등록하기
+
+1. 최신 PulseDeck 앱이 설치된 iPad의 잠금을 풀고 데이터 전송이 가능한 USB 케이블로 Mac에 연결합니다. iPad에 **이 컴퓨터를 신뢰**가 표시되면 승인합니다.
+2. 같은 터미널에서 `./Register.command`를 실행합니다. iPad 이름을 입력하고 주소에는 `usb`를 입력합니다.
+3. Finder에서 생성된 `.pulsedeck` 파일을 **iPad → 파일 → PulseDeck**으로 드래그합니다. iPad 앱의 **Mac 연결 관리 → 연결 파일 선택**에서 파일을 가져오고 터미널에 표시된 암호를 입력합니다.
+4. 앱에 **연결됨**이 표시되면 Finder 키를 눌러 해당 Mac에서 Finder가 열리는지 확인합니다. 확인 후 양쪽의 전송용 파일을 삭제합니다.
+
+iPad 앱은 한 번 설치해 여러 Mac에서 사용할 수 있습니다. Mac마다 서버 설치와 최초 등록을 한 번씩 진행하세요. 이후에는 서버가 실행 중인 Mac에 USB를 꽂고 앱에서 해당 Mac을 선택하면 됩니다. USB 연결에는 Wi‑Fi가 필요하지 않습니다. 앱 설치가 필요하면 [iPad 설치 안내](iPad/README.md)를 따르세요.
+
+## Wi-Fi로 처음 연결하기
 
 1. Mac에서 Register.command를 열고 iPad 이름과 Mac의 사설 IPv4 주소를 확인합니다. 기기마다 새로 발급하세요.
 2. Finder에서 선택된 .pulsedeck 파일을 AirDrop으로 해당 iPad에 보내고 파일 앱에 저장합니다. 암호는 Mac 화면에서 직접 읽어 iPad에 입력합니다. 암호는 다시 표시되지 않습니다.
