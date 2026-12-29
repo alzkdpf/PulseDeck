@@ -78,6 +78,54 @@ fn sound() -> Option<u64> {
     .parse()
     .ok()
 }
+
+fn switch_application() -> bool {
+    // Keep the focus check optional so it cannot prevent the shortcut itself.
+    let script = r#"
+on frontmostPID()
+    try
+        tell application "System Events"
+            return unix id of (first application process whose frontmost is true)
+        end tell
+    on error
+        return missing value
+    end try
+end frontmostPID
+
+with timeout of 10 seconds
+    set beforePID to frontmostPID()
+    tell application "System Events" to key code 48 using command down
+    repeat 5 times
+        delay 0.1
+        set afterPID to frontmostPID()
+        if beforePID is not missing value and afterPID is not missing value and afterPID is not beforePID then return "changed"
+    end repeat
+    if beforePID is missing value or afterPID is missing value then return "unknown"
+    return "unchanged"
+end timeout
+"#;
+    eprintln!(
+        "app-switch: {} requested Command-Tab",
+        chrono::Local::now().to_rfc3339()
+    );
+    match Command::new("/usr/bin/osascript").args(["-e", script]).output() {
+        Ok(output) if output.status.success() => {
+            let focus = String::from_utf8_lossy(&output.stdout);
+            eprintln!("app-switch: Command-Tab accepted; frontmost={}", focus.trim());
+            true
+        }
+        Ok(output) => {
+            let error = String::from_utf8_lossy(&output.stderr);
+            eprintln!("app-switch: osascript {}: {}", output.status, error.trim());
+            false
+        }
+        Err(error) => {
+            eprintln!("app-switch: could not launch osascript: {error}");
+            false
+        }
+    }
+}
+
 fn execute(action: &str, value: Option<u64>) -> bool {
     let app = match action {
         "playPause" => {
@@ -87,14 +135,14 @@ fn execute(action: &str, value: Option<u64>) -> bool {
             )
             .is_some();
         }
-        "copy" | "paste" | "undo" | "redo" | "save" | "spotlight" | "nextWindow" => {
+        "nextWindow" => return switch_application(),
+        "copy" | "paste" | "undo" | "redo" | "save" | "spotlight" => {
             let key = match action {
                 "copy" => 8,
                 "paste" => 9,
                 "undo" | "redo" => 6,
                 "save" => 1,
-                "spotlight" => 49,
-                _ => 48,
+                _ => 49,
             };
             let modifiers = if action == "redo" {
                 "{command down, shift down}"

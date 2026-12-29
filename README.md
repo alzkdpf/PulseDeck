@@ -49,6 +49,14 @@ iPad 앱은 한 번 설치해 여러 Mac에서 사용할 수 있습니다. Mac�
 
 `Start.command`로 서버를 시작하면 단축키에 필요한 권한을 확인합니다. macOS 자동화 요청이 뜨면 **허용**을 누르세요. 이미 거부한 권한이 있으면 서버가 **시스템 설정 → 개인정보 보호 및 보안**의 해당 화면을 엽니다. 자동화에서는 System Events를, 손쉬운 사용에서는 요청한 PulseDeck 실행 파일을 허용하세요. 권한 확인 중에도 서버는 연결을 받습니다.
 
+앱 전환이 동작하지 않으면 서버가 실행되는 Mac에서 아래 명령을 실행하고 iPad에서 **앱 전환**을 누르세요.
+
+```sh
+tail -n 0 -F "$HOME/Library/Application Support/PulseDeck/runtime/server.log" | grep --line-buffered 'app-switch:'
+```
+
+AppleScript가 실패하면 종료 상태와 오류 번호가 로그에 남습니다. `frontmost=unchanged`는 AppleScript가 ⌘Tab 요청을 오류 없이 마쳤지만 활성 앱의 변화가 관측되지 않았다는 뜻입니다. `frontmost=unknown`은 활성 앱을 확인할 수 없었던 경우입니다. 로그에는 앱 이름과 PID를 기록하지 않습니다.
+
 ## 빌드와 검증
 
 ```sh
