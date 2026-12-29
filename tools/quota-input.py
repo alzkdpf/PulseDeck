@@ -10,9 +10,11 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 BASE = Path.home() / ".config" / "pulsedeck"
 INSTALLED = BASE / "claude-statusline.py"
+COLLECTOR_STATE = BASE / "claude-collector.json"
 SETTINGS = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude")) / "settings.json"
 
 
@@ -35,17 +37,28 @@ def encoded(obj):
 
 
 def capture_claude(raw):
-    data = json.loads(raw)
+    try:
+        data = json.loads(raw)
+    except (ValueError, UnicodeError):
+        data = None
+    if not isinstance(data, dict):
+        atomic_write(COLLECTOR_STATE, encoded({"state": "invalid"}))
+        return
+    rate_limits = data.get("rate_limits")
+    if not isinstance(rate_limits, dict):
+        rate_limits = {}
     limits = {}
-    for key in ("five_hour", "seven_day"):
-        bucket = (data.get("rate_limits") or {}).get(key) or {}
+    for key in ("five_hour", "seven_day", "spend_limit"):
+        bucket = rate_limits.get(key)
+        if not isinstance(bucket, dict):
+            continue
         value = bucket.get("used_percentage")
         if type(value) in (int, float) and 0 <= value <= 100:
             reset = bucket.get("resets_at")
             limits[key] = {"used_percentage": value, "resets_at": reset if type(reset) is int else None}
     if limits:
-        import time
         atomic_write(BASE / "claude-statusline.json", encoded({"rate_limits": limits, "at": int(time.time())}))
+    atomic_write(COLLECTOR_STATE, encoded({"state": "received" if limits else "no_limits"}))
 
 
 def wrapped_command(previous):
@@ -73,9 +86,8 @@ def configure(install):
     ours = len(args) == 4 and args[1:3] == [str(INSTALLED), "claude"]
     if install:
         atomic_write(INSTALLED, Path(__file__).read_bytes(), 0o700)
-        if ours:
-            return
-        settings["statusLine"] = dict(previous or {}, type="command", command=wrapped_command(previous))
+        saved = json.loads(args[3]) if ours else previous
+        settings["statusLine"] = dict(previous or {}, type="command", command=wrapped_command(saved))
     elif ours:
         saved = json.loads(args[3])
         if saved is None:
@@ -86,8 +98,14 @@ def configure(install):
         return
     if (SETTINGS.read_bytes() if SETTINGS.exists() else None) != original:
         raise ValueError("설정 파일이 변경되었습니다. 다시 실행해 주세요.")
-    mode = stat.S_IMODE(SETTINGS.stat().st_mode) if original is not None else 0o600
-    atomic_write(SETTINGS, encoded(settings), mode)
+    if settings.get("statusLine") != previous:
+        mode = stat.S_IMODE(SETTINGS.stat().st_mode) if original is not None else 0o600
+        atomic_write(SETTINGS, encoded(settings), mode)
+    if install:
+        if not ours or not COLLECTOR_STATE.exists():
+            atomic_write(COLLECTOR_STATE, encoded({"state": "waiting"}))
+    else:
+        COLLECTOR_STATE.unlink(missing_ok=True)
 
 
 def gemini():

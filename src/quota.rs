@@ -132,11 +132,15 @@ fn snapshot(name: &str) -> Option<Value> {
 fn claude() -> Value {
     let data = snapshot("claude-statusline.json").unwrap_or(Value::Null);
     let mut windows = Vec::new();
-    for (key, label) in [("five_hour", "5시간"), ("seven_day", "주간")] {
+    let now = chrono::Local::now().timestamp();
+    for (key, label) in [
+        ("five_hour", "5시간"),
+        ("seven_day", "주간"),
+        ("spend_limit", "지출 한도"),
+    ] {
         let bucket = &data["rate_limits"][key];
         if let Some(used) = bucket["used_percentage"].as_f64() {
             let reset = bucket["resets_at"].as_i64();
-            let now = chrono::Local::now().timestamp();
             if reset.is_some_and(|t| t > now)
                 || (reset.is_none() && data["at"].as_i64().is_some_and(|t| now - t < 900))
             {
@@ -154,7 +158,15 @@ fn claude() -> Value {
         })
         .unwrap_or_default();
     if windows.is_empty() {
-        panel(windows, "Claude Code · 로그인 후 첫 응답에서 한도 수집")
+        let collector = snapshot("claude-collector.json").unwrap_or(Value::Null);
+        let note = match collector["state"].as_str() {
+            Some("no_limits") => "Claude Code 상태 표시줄에서 한도 값을 받지 못했습니다.",
+            Some("invalid") => "Claude Code 상태 표시줄 데이터를 읽을 수 없습니다.",
+            Some("received") => "수집한 한도가 만료되었습니다. Claude Code에서 새 응답을 받아 주세요.",
+            Some("waiting") => "수집기 응답 대기 중입니다. 새 Claude Code 세션에서 응답을 받아 주세요.",
+            _ => "수집기 상태를 확인할 수 없습니다. Mac의 PulseDeck 설치 명령을 다시 실행해 주세요.",
+        };
+        panel(windows, note)
     } else {
         panel(windows, &format!("Claude Code · 마지막 응답 기준 {at}"))
     }

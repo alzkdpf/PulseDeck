@@ -77,10 +77,12 @@ python3 tools/quota-input.py install-claude
 
 수집기는 기존 Claude Code 상태 표시줄을 유지합니다. 새 Claude Code 세션에서 질문을 보내 응답을 한 번 받은 뒤 iPad의 **AI 모니터**를 확인하세요. 서버가 한도를 갱신하기까지 최대 3분 정도 걸릴 수 있습니다. 이 설정은 Mac에서 적용되며 현재 iPad 앱에서 확인할 수 있습니다.
 
-한도가 비어 있으면 아래 명령으로 한도 데이터가 저장됐는지 확인하세요. `/usage`에 5시간·주간 한도가 보여도 Claude Code가 상태 표시줄에 값을 전달해야 PulseDeck에 표시됩니다. 조직 계정이나 게이트웨이 설정에 따라 제공되는 항목이 다를 수 있습니다.
+한도가 비어 있으면 AI 모니터의 Claude 카드에 표시된 안내를 확인하세요. **수집기 응답 대기**라면 새 Claude Code 세션에서 응답을 받으세요. 계속 대기 상태라면 Claude Code의 `/status`에서 프로젝트 또는 조직 설정이 사용자 상태 표시줄 설정을 덮어쓰는지 확인하세요. **상태 표시줄에서 한도 값을 받지 못했습니다**는 수집기는 실행됐지만 해당 응답에 한도 값이 없었다는 의미입니다. `/usage`에 5시간·주간 한도가 보여도 Claude Code가 상태 표시줄에 값을 전달해야 PulseDeck에 표시됩니다. Claude apps gateway가 지출 한도를 전달하면 AI 모니터에 **지출 한도**도 표시됩니다.
+
+아래 명령은 Mac에서 마지막 수집 상태를 확인합니다. 계정 정보나 한도 수치는 출력하지 않습니다.
 
 ```sh
-ls -l "$HOME/.config/pulsedeck/claude-statusline.json"
+cat "$HOME/.config/pulsedeck/claude-collector.json"
 ```
 
 수집기를 제거하고 기존 상태 표시줄 설정으로 복원하려면 아래 명령을 실행하세요.
