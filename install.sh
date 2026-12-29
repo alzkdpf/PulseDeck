@@ -78,6 +78,11 @@ tar -xzf "$staging_dir/source.tar.gz" -C "$staging_dir/PulseDeck" --strip-compon
   cargo build --release --locked
   cp target/release/pulsedeck .
 )
+if ! python3 "$staging_dir/PulseDeck/tools/quota-input.py" install-claude; then
+  printf '%s\n' 'Claude Code 수집기 설정을 완료하지 못했습니다. 위 오류를 해결한 뒤 설치 명령을 다시 실행하세요.' >&2
+  exit 1
+fi
+
 was_running=false
 if launchctl list local.pulsedeck.ipad >/dev/null 2>&1; then
   was_running=true
@@ -105,8 +110,4 @@ if ! "$install_dir/Start.command"; then
 fi
 rm -rf "$backup_dir"
 
-if ! python3 "$install_dir/tools/quota-input.py" install-claude; then
-  printf '%s\n' '서버는 실행 중입니다. 위의 Claude Code 설정 오류를 해결한 뒤 설치 명령을 다시 실행하세요.' >&2
-  exit 1
-fi
 printf '%s\n' 'Claude Code 한도 수집기를 연결했습니다. 새 Claude Code 세션에서 응답을 받은 뒤 iPad에서 확인하세요.'
