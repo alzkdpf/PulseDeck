@@ -2,7 +2,7 @@
 
 ## 새 Mac에 서버 설치하기
 
-최신 PulseDeck 앱이 iPad에 설치되어 있다면 새 Mac에는 서버만 설치하면 됩니다. Mac의 터미널에서 아래 한 줄을 실행하세요.
+Mac 터미널에서 아래 한 줄을 실행하면 PulseDeck 서버를 설치하거나 업데이트하고, 서버를 시작한 뒤 Claude Code 한도 수집기를 연결합니다. iPad에 최신 PulseDeck 앱이 이미 설치되어 있다면 그대로 사용하세요.
 
 ```sh
 (installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/alzkdpf/PulseDeck/main/install.sh -o "$installer" && sh "$installer")
@@ -10,7 +10,7 @@
 
 macOS 명령줄 도구가 없으면 시스템 설치 창이 열립니다. 설치를 마치고 같은 명령을 다시 실행하세요. Homebrew가 없으면 공식 설치 프로그램을 실행합니다. 이 과정에서 관리자 암호나 설치 확인을 요청할 수 있습니다.
 
-스크립트가 Python, OpenSSL 3, Rust를 설치하고 GitHub의 소스 압축 파일을 내려받아 서버를 빌드합니다. Git 클론과 GitHub 로그인 없이 `~/Applications/PulseDeck`에 설치하고 서버를 시작합니다. 기존 설치 폴더가 있으면 설치를 중단합니다. 설치 후에는 그 폴더의 `./Start.command`와 `./Stop.command`로 서버를 관리할 수 있습니다.
+스크립트가 Python, OpenSSL 3, Rust를 설치하고 GitHub의 소스 압축 파일을 내려받아 서버를 빌드합니다. Git 클론과 GitHub 로그인 없이 `~/Applications/PulseDeck`에 설치합니다. 같은 명령을 다시 실행하면 그 위치에 설치된 서버를 업데이트하고 재시작합니다. 기존 iPad 등록은 유지됩니다. 설치 후에는 그 폴더의 `./Start.command`와 `./Stop.command`로 서버를 관리할 수 있습니다.
 
 ### USB로 처음 등록하기
 
@@ -69,10 +69,10 @@ python3 tools/test-mtls.py --usb
 
 ### Claude Code 5시간·주간 한도 연결하기
 
-PulseDeck 서버와 Claude Code를 실행하는 Mac에서 한 번만 설정하세요. 한 줄 설치 가이드로 서버를 설치했다면 아래 명령을 그대로 터미널에 붙여넣으세요. 소스 폴더에서 실행 중이라면 경로를 `./tools/quota-input.py`로 바꾸세요.
+한 줄 설치 명령이 수집기를 자동으로 연결합니다. 소스 폴더에서 직접 서버를 실행하는 경우에는 그 폴더에서 다음 명령으로 수집기를 연결하세요.
 
 ```sh
-python3 "$HOME/Applications/PulseDeck/tools/quota-input.py" install-claude
+python3 tools/quota-input.py install-claude
 ```
 
 수집기는 기존 Claude Code 상태 표시줄을 유지합니다. 새 Claude Code 세션에서 질문을 보내 응답을 한 번 받은 뒤 iPad의 **AI 모니터**를 확인하세요. 서버가 한도를 갱신하기까지 최대 3분 정도 걸릴 수 있습니다. 이 설정은 Mac에서 적용되며 현재 iPad 앱에서 확인할 수 있습니다.
