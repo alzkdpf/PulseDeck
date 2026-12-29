@@ -33,37 +33,50 @@ fn run(program: &str, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-async fn check_shortcut_permissions() {
+async fn shortcut_probe(wait: Duration) -> Result<std::process::Output, String> {
     let mut probe = tokio::process::Command::new("/usr/bin/osascript");
     probe.kill_on_drop(true).args([
         "-e",
         r#"tell application "System Events" to count windows of (first application process whose frontmost is true)"#,
     ]);
-    let Ok(Ok(result)) = tokio::time::timeout(Duration::from_secs(45), probe.output()).await else {
-        eprintln!("단축키 권한 확인을 완료하지 못했습니다. Mac의 자동화 승인 창을 확인하세요.");
-        return;
-    };
-    if result.status.success() {
-        return;
-    }
-    let error = String::from_utf8_lossy(&result.stderr);
-    let pane = if error.contains("(-1743)") {
-        eprintln!("단축키를 쓰려면 개인정보 보호 및 보안 → 자동화에서 System Events 제어를 허용하세요.");
-        "Privacy_Automation"
-    } else if ["(-1719)", "(-25211)", "(-10004)"]
+    tokio::time::timeout(wait, probe.output()).await
+        .map_err(|_| "권한 확인 시간이 초과되었습니다. Mac에 승인 창이 열려 있는지 확인하세요.".to_owned())?
+        .map_err(|error| error.to_string())
+}
+
+fn shortcut_permission_help(error: &str) -> Option<(&'static str, &'static str)> {
+    if error.contains("(-1743)") {
+        Some(("Privacy_Automation",
+            "Mac의 개인정보 보호 및 보안 → 자동화에서 System Events 제어를 허용하세요."))
+    } else if ["(-1719)", "(-25211)", "(-10004)", "(1002)", "assistive access", "보조 접근", "보조접근"]
         .iter()
         .any(|code| error.contains(code))
     {
-        eprintln!("단축키를 쓰려면 개인정보 보호 및 보안 → 손쉬운 사용에서 PulseDeck을 허용하세요.");
-        "Privacy_Accessibility"
+        Some(("Privacy_Accessibility",
+            "Mac의 개인정보 보호 및 보안 → 기기 제어 및 데이터 접근(손쉬운 사용)에서 /usr/bin/osascript를 추가하고 켜세요."))
     } else {
-        eprintln!("단축키 권한을 확인하지 못했습니다: {}", error.trim());
-        return;
+        None
+    }
+}
+
+async fn show_shortcut_permission_help(error: &str) -> String {
+    let Some((pane, message)) = shortcut_permission_help(error) else {
+        return error.to_owned();
     };
     let _ = tokio::process::Command::new("/usr/bin/open")
         .arg(format!("x-apple.systempreferences:com.apple.preference.security?{pane}"))
         .status()
         .await;
+    format!("{message}\n{error}")
+}
+
+async fn check_shortcut_permissions() {
+    let message = match shortcut_probe(Duration::from_secs(45)).await {
+        Ok(output) if output.status.success() => "System Events 창 조회 권한을 확인했습니다.".into(),
+        Ok(output) => show_shortcut_permission_help(String::from_utf8_lossy(&output.stderr).trim()).await,
+        Err(error) => error,
+    };
+    eprintln!("mac-control: startup: {message}");
 }
 
 fn sound() -> Option<u64> {
@@ -235,15 +248,10 @@ async fn action(app: App, device: Device, data: Value) -> Value {
         return json!({"ok":false});
     }
     if data["action"] == "checkMacControls" && device.allowed() {
-        let mut probe = tokio::process::Command::new("/usr/bin/osascript");
-        probe.kill_on_drop(true).args([
-            "-e", r#"tell application "System Events" to count windows of (first application process whose frontmost is true)"#,
-        ]);
-        let message = match tokio::time::timeout(Duration::from_secs(10), probe.output()).await {
-            Ok(Ok(output)) if output.status.success() => "System Events에 연결하고 활성 앱의 창을 읽었습니다. 앱 전환과 단축키 입력 결과는 Mac의 server.log에서 확인하세요.".into(),
-            Ok(Ok(output)) => String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-            Ok(Err(error)) => error.to_string(),
-            Err(_) => "권한 확인 시간이 초과되었습니다. Mac에 승인 창이 열려 있는지 확인하세요.".into(),
+        let message = match shortcut_probe(Duration::from_secs(10)).await {
+            Ok(output) if output.status.success() => "System Events에 연결하고 활성 앱의 창을 읽었습니다. 앱 전환과 단축키 입력 결과는 Mac의 server.log에서 확인하세요.".into(),
+            Ok(output) => show_shortcut_permission_help(String::from_utf8_lossy(&output.stderr).trim()).await,
+            Err(error) => error,
         };
         eprintln!("mac-control: checkMacControls: {message}");
         return json!({"ok":true,"controlStatus":message,"controlRequest":data["id"].as_str()});

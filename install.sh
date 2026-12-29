@@ -111,3 +111,5 @@ fi
 rm -rf "$backup_dir"
 
 printf '%s\n' 'Claude Code 한도 수집기를 연결했습니다. 새 Claude Code 세션에서 응답을 받은 뒤 iPad에서 확인하세요.'
+printf '%s\n' 'Mac 제어 권한을 확인 중입니다. System Events 승인 창이 뜨면 허용하세요.'
+printf '%s\n' '기기 제어 및 데이터 접근(손쉬운 사용)이 열리면 + → ⌘⇧G → /usr/bin/osascript를 추가하고 켜세요.'
