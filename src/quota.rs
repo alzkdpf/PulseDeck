@@ -194,7 +194,7 @@ pub fn live(mode: &str) -> Value {
     let Some(root) = path.parent() else {
         return Value::Null;
     };
-    Command::new("/usr/bin/python3")
+    Command::new(env::var_os("PULSE_PYTHON").unwrap_or_else(|| "/usr/bin/python3".into()))
         .arg("-I")
         .arg(root.join("tools/live.py"))
         .arg(mode)

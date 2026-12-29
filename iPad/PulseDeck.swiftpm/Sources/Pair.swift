@@ -1,10 +1,13 @@
+import AVFoundation
 import SwiftUI
 import UniformTypeIdentifiers
+import VisionKit
 
 struct PairSheet: View {
     @EnvironmentObject var client: Client
     @Environment(\.dismiss) var dismiss
     @State private var picking = false
+    @State private var scanning = false
     @State private var profile: Pairing?
     @State private var password = ""
     @State private var error = ""
@@ -21,6 +24,9 @@ struct PairSheet: View {
                 Section("Mac 추가") {
                     Text("내 Mac에서 발급한 .pulsedeck 파일을 iPad의 파일 앱에 저장하세요. Mac에 표시된 암호는 별도로 입력합니다.")
                     Button("연결 파일 선택", systemImage: "doc.badge.plus") { picking = true }
+                    Button("Mac 등록 QR 스캔", systemImage: "qrcode.viewfinder") {
+                        Task { await openScanner() }
+                    }
                     if let profile {
                         Text(profile.name + " · " + (profile.host == Pairing.usbHost ? "USB" : profile.host))
                         Text("서버 인증서 SHA-256").font(.caption)
@@ -70,6 +76,24 @@ struct PairSheet: View {
                 do { profile = try Pairing.load(result.get()) }
                 catch { self.error = "Mac에서 발급한 .pulsedeck 파일을 확인하세요." }
             }
+            .sheet(isPresented: $scanning) {
+                NavigationStack {
+                    EnrollmentScanner { payload in
+                        scanning = false
+                        password = ""
+                        guard let payload, let data = EnrollmentQR.decode(payload),
+                              let scanned = try? JSONDecoder().decode(Pairing.self, from: data), scanned.valid else {
+                            profile = nil
+                            error = "PulseDeck 등록 QR을 읽지 못했습니다."
+                            return
+                        }
+                        profile = scanned
+                        error = ""
+                    }
+                    .navigationTitle("Mac 등록 QR")
+                    .toolbar { Button("닫기") { scanning = false } }
+                }
+            }
             .alert("이 Mac을 잊을까요?", isPresented: Binding(get: { removing != nil },
                 set: { if !$0 { removing = nil } }), presenting: removing) { host in
                     Button("잊기", role: .destructive) {
@@ -80,6 +104,56 @@ struct PairSheet: View {
                 } message: { host in
                     Text("\(host.name)의 인증서와 기기 등록 정보가 이 iPad에서 삭제됩니다. Mac에서도 기존 인증서를 폐기하세요. 다시 연결할 때는 새로 발급해야 합니다.")
                 }
+        }
+    }
+
+    @MainActor private func openScanner() async {
+        if DataScannerViewController.isSupported {
+            if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
+                _ = await AVCaptureDevice.requestAccess(for: .video)
+            }
+            if AVCaptureDevice.authorizationStatus(for: .video) == .authorized,
+               DataScannerViewController.isAvailable {
+                scanning = true
+                return
+            }
+        }
+        error = "카메라를 사용할 수 없습니다. iPad 설정에서 카메라 접근을 허용하거나 Mac의 연결 파일을 사용하세요."
+    }
+}
+
+private struct EnrollmentScanner: UIViewControllerRepresentable {
+    let completed: (String?) -> Void
+
+    func makeUIViewController(context: Context) -> DataScannerViewController {
+        let scanner = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])],
+                                                qualityLevel: .accurate)
+        scanner.delegate = context.coordinator
+        do { try scanner.startScanning() }
+        catch { Task { @MainActor in completed(nil) } }
+        return scanner
+    }
+
+    func updateUIViewController(_ controller: DataScannerViewController, context: Context) {}
+    static func dismantleUIViewController(_ controller: DataScannerViewController, coordinator: Coordinator) {
+        controller.stopScanning()
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(completed: completed) }
+
+    final class Coordinator: NSObject, DataScannerViewControllerDelegate {
+        let completed: (String?) -> Void
+        init(completed: @escaping (String?) -> Void) { self.completed = completed }
+
+        func dataScanner(_ scanner: DataScannerViewController, didAdd addedItems: [RecognizedItem], allItems: [RecognizedItem]) {
+            for case .barcode(let barcode) in addedItems {
+                guard let value = barcode.payloadStringValue, value.hasPrefix("PD1:") else { continue }
+                scanner.stopScanning()
+                completed(value)
+                return
+            }
+        }
+        func dataScanner(_ scanner: DataScannerViewController, becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable) {
+            completed(nil)
         }
     }
 }

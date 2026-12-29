@@ -82,11 +82,13 @@ struct Deck: View {
 
     private func swipeTab(_ drag: DragGesture.Value, allowPlugin: Bool = false) {
         guard !editing, !pairing, (page != "플러그인" || allowPlugin),
-              abs(drag.translation.width) > 70,
-              abs(drag.translation.width) > 1.7 * abs(drag.translation.height),
+              let direction = tabSwipeDirection(horizontal: drag.translation.width, vertical: drag.translation.height,
+                                                projected: drag.predictedEndTranslation.width),
               let index = profiles.firstIndex(of:current) else { return }
-        let next = index + (drag.translation.width < 0 ? 1 : -1)
-        if profiles.indices.contains(next) { selectTab(profiles[next]) }
+        let next = index + direction
+        if profiles.indices.contains(next) {
+            withAnimation(.easeInOut(duration:0.18)) { selectTab(profiles[next]) }
+        }
     }
     var slots: [String] {
         let home = "terminal codex safari finder obsidian capture claude gemini monitor notes calendar calculator music settings spotlight"
@@ -158,18 +160,24 @@ struct Deck: View {
                         }.foregroundStyle(editing ? mint:.white)
                     }
                 }.font(.headline).contentShape(Rectangle())
-                    .simultaneousGesture(DragGesture(minimumDistance:30).onEnded { swipeTab($0, allowPlugin:true) })
+                    .simultaneousGesture(DragGesture(minimumDistance:22).onEnded { swipeTab($0, allowPlugin:true) })
                 Divider()
                 HStack {
-                    ScrollView(.horizontal,showsIndicators:false) {
-                        HStack {
-                            ForEach(profiles,id:\.self) { item in
-                                Button(names[item] ?? item) {
-                                    selectTab(item)
-                                }.font(.headline).padding(.horizontal,16).frame(height:46)
-                                .foregroundStyle(current == item ? mint:.white.opacity(0.68))
-                                .background(mint.opacity(current == item ? 0.14:0),in:.rect(cornerRadius:13))
+                    ScrollViewReader { tabStrip in
+                        ScrollView(.horizontal,showsIndicators:false) {
+                            HStack {
+                                ForEach(profiles,id:\.self) { item in
+                                    Button(names[item] ?? item) { selectTab(item) }
+                                        .font(.headline).padding(.horizontal,16).frame(height:46)
+                                        .foregroundStyle(current == item ? mint:.white.opacity(0.68))
+                                        .background(mint.opacity(current == item ? 0.14:0),in:.rect(cornerRadius:13))
+                                        .accessibilityAddTraits(current == item ? .isSelected : [])
+                                        .id(item)
+                                }
                             }
+                        }
+                        .onChange(of:current,initial:true) { _, selected in
+                            withAnimation(.easeOut(duration:0.18)) { tabStrip.scrollTo(selected, anchor:.center) }
                         }
                     }
                     if wide { Text(editing ? "탭으로 변경 · 드래그로 교환" : client.status).font(.subheadline).foregroundStyle(.secondary).fixedSize() }
@@ -186,11 +194,11 @@ struct Deck: View {
                     GeometryReader { area in
                         let count = narrow ? 3 : 5
                         let height = min(240,max(100,(area.size.height-32)/3))
-                        if page == "프로세스" { ProcessList() } else { ScrollView {
+                        if page == "프로세스" { ProcessList() }
+                        else if page == "AI 모니터" { Monitor(state:client.state,width:area.size.width) }
+                        else { ScrollView {
                             if home {
                                 homeSections(width:area.size.width)
-                            } else if page == "AI 모니터" {
-                                VStack(spacing:16) { Monitor(state:client.state,width:area.size.width) }
                             } else if page == "플러그인" && (client.state?.plugins ?? []).isEmpty {
                                 ContentUnavailableView("연결된 플러그인이 없습니다",systemImage:"puzzlepiece.extension")
                             } else {
@@ -207,7 +215,7 @@ struct Deck: View {
                                 }.padding(.vertical,2)
                             }
                         }.id(current) }
-                    }.simultaneousGesture(DragGesture(minimumDistance:30).onEnded { swipeTab($0) })
+                    }.simultaneousGesture(DragGesture(minimumDistance:22).onEnded { swipeTab($0) })
                     if wide && page != "AI 모니터" { systemPanel.frame(width:min(238,g.size.width * 0.19)) }
                 }
                 if !wide && page != "AI 모니터" {
@@ -483,6 +491,13 @@ struct Deck: View {
     func percent(_ v: Int?) -> String { v.map { "\($0)%" } ?? "—" }
 }
 
+private func tabSwipeDirection(horizontal: CGFloat, vertical: CGFloat, projected: CGFloat) -> Int? {
+    let distance = abs(horizontal)
+    guard distance >= 32, distance >= abs(vertical) * 1.7 else { return nil }
+    guard distance >= 65 || (horizontal * projected > 0 && abs(projected) >= 105) else { return nil }
+    return horizontal < 0 ? 1 : -1
+}
+
 struct Pad: View {
     let title: String
     let image: String?
@@ -707,15 +722,16 @@ private struct Monitor: View {
             .overlay(RoundedRectangle(cornerRadius:16).stroke(filter==id ? color:.white.opacity(0.09)))
         }
     }
-    var body: some View {
+    private var sessionList: some View {
         let rows = sessions
-        let cols = width > 1020 ? 3 : width > 665 ? 2 : 1
-        VStack(alignment:.leading,spacing:10) {
+        let usableWidth = detail != nil && width > 780 ? width - 360 : width
+        let cols = usableWidth > 1020 ? 3 : usableWidth > 665 ? 2 : 1
+        return VStack(alignment:.leading,spacing:10) {
             Picker("서비스",selection:$filter) {
                 Text("전체").tag("")
                 ForEach(ids,id:\.self) { Text($0.capitalized).tag($0) }
             }.pickerStyle(.segmented).frame(maxWidth:550).frame(maxWidth:.infinity)
-            if width > 690 {
+            if usableWidth > 690 {
                 HStack(alignment:.top,spacing:14) { ForEach(ids,id:\.self) { account($0) } }.fixedSize(horizontal:false,vertical:true)
             } else {
                 ForEach(ids,id:\.self) { account($0) }
@@ -737,12 +753,41 @@ private struct Monitor: View {
             }
             LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:16),count:cols),spacing:16) {
                 ForEach(rows) { row in
-                    Button { detail = DetailTarget(provider:row.provider,agent:row.agent) } label: {
+                    Button {
+                        withAnimation(.easeInOut(duration:0.2)) {
+                            detail = DetailTarget(provider:row.provider,agent:row.agent)
+                        }
+                    } label: {
                         SessionTile(row:row,color:tint(row.provider))
                     }
                 }
             }
-        }.padding(2).sheet(item:$detail) { TaskDetail(target:$0) }
+        }.padding(2)
+    }
+
+    var body: some View {
+        let split = width > 780
+        let drawerWidth = min(350, width * (split ? 0.42 : 0.88))
+        HStack(spacing:split && detail != nil ? 12 : 0) {
+            ScrollView { sessionList }
+                .frame(maxWidth:.infinity)
+                .overlay(alignment:.trailing) {
+                    if !split, let detail { drawer(detail).frame(width:drawerWidth) }
+                }
+            if split, let detail { drawer(detail).frame(width:drawerWidth) }
+        }
+    }
+
+    private func drawer(_ target: DetailTarget) -> some View {
+        TaskDetail(target:target, closePanel: {
+            withAnimation(.easeInOut(duration:0.2)) { detail = nil }
+        })
+        .id(target.id)
+        .background(Self.panel)
+        .clipShape(.rect(cornerRadius:16))
+        .overlay(RoundedRectangle(cornerRadius:16).stroke(.white.opacity(0.12)))
+        .shadow(radius:8)
+        .transition(.move(edge:.trailing).combined(with:.opacity))
     }
 }
 
@@ -821,6 +866,10 @@ private struct TaskDetail: View {
     @State private var pending = false
     @State private var selected: MacProcess?
     let target: DetailTarget
+    var closePanel: (() -> Void)? = nil
+    private func close() {
+        if let closePanel { closePanel() } else { dismiss() }
+    }
     private var agent: DeckState.Usage.Agent? {
         guard let original = target.agent, let link = original.link else { return target.agent }
         return client.state?.usage?.first(where:{$0.id.lowercased()==target.provider})?.agents?.first(where:{$0.link==link})
@@ -842,6 +891,21 @@ private struct TaskDetail: View {
                         if let t = a.updated { LabeledContent("최근 기록",value:Date(timeIntervalSince1970:t).formatted()) }
                         if let i = a.input { LabeledContent("오늘 입력 토큰",value:i.formatted()) }
                         if let o = a.output { LabeledContent("오늘 출력 토큰",value:o.formatted()) }
+                    }
+                    Section("스킬 및 MCP 호출 기록") {
+                        if let skills = a.skills, !skills.isEmpty {
+                            ForEach(skills,id:\.self) { Label($0,systemImage:"sparkles") }
+                        }
+                        if let tools = a.mcp, !tools.isEmpty {
+                            ForEach(tools,id:\.self) { tool in
+                                Label(String(tool.dropFirst("mcp__".count)).replacingOccurrences(of:"__",with:" · "),
+                                      systemImage:"point.3.connected.trianglepath.dotted")
+                            }
+                        }
+                        if (a.skills ?? []).isEmpty && (a.mcp ?? []).isEmpty {
+                            Text("이 세션에서 확인된 호출이 없습니다.").foregroundStyle(.secondary)
+                        }
+                        Text("로컬 기록 기준 · MCP 연결 상태는 별도로 확인해야 합니다.").font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 if let a = agent, let link = a.link {
@@ -871,7 +935,7 @@ private struct TaskDetail: View {
                     Text(target.agent == nil ? "프로세스가 종료되었거나 상태가 변경됐습니다." : "이 세션에만 연결된 실행 프로세스를 확인할 수 없습니다.").foregroundStyle(.secondary)
                 }
             }.navigationTitle(target.agent == nil ? "프로세스 상세":"세션 상세").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("닫기") { dismiss() } }
+            .toolbar { Button("닫기") { close() } }
             .confirmationDialog("종료하시겠습니까?",isPresented:$confirm,titleVisibility:.visible) {
                 Button("종료",role:.destructive) {
                     guard let p = selected, p.id == process?.id, client.online else { return }
@@ -880,9 +944,9 @@ private struct TaskDetail: View {
                 }
                 Button("취소",role:.cancel) {}
             } message: { Text("\(selected?.name ?? "") · PID \(String(selected?.pid ?? 0))\n저장하지 않은 내용과 해당 프로세스의 작업이 사라질 수 있습니다.") }
-        }.onChange(of:client.stopped) { _,id in if pending && id == selected?.id { dismiss() } }
-        .onChange(of:client.actionError) { _,error in if error != nil { dismiss() } }
-        .onChange(of:client.online) { _,online in if !online { dismiss() } }
+        }.onChange(of:client.stopped) { _,id in if pending && id == selected?.id { close() } }
+        .onChange(of:client.actionError) { _,error in if pending && error != nil { pending = false } }
+        .onChange(of:client.online) { _,online in if !online { close() } }
         .task {
             while !Task.isCancelled && client.online {
                 if !pending { client.send("processList") }

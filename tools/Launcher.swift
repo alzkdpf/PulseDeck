@@ -25,6 +25,123 @@ func launch(_ url: URL) -> Never {
     if openURL(url) { reply(["ok":true]) }
     reply(["ok":false,"error":"Mac에서 열 수 없습니다."])
 }
+
+private final class PermissionFileTile: NSView, NSDraggingSource {
+    private let file: URL
+    private let icon: NSImage
+
+    init(file: URL) {
+        self.file = file
+        icon = NSWorkspace.shared.icon(forFile: file.path)
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+        layer?.cornerRadius = 10
+        layer?.borderColor = NSColor.separatorColor.cgColor
+        layer?.borderWidth = 1
+        let image = NSImageView(image: icon)
+        image.imageScaling = .scaleProportionallyUpOrDown
+        let title = NSTextField(labelWithString: "osascript을 설정 목록으로 드래그")
+        title.font = .systemFont(ofSize: 14, weight: .semibold)
+        let content = NSStackView(views: [image, title])
+        content.spacing = 10
+        content.alignment = .centerY
+        content.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(content)
+        NSLayoutConstraint.activate([
+            image.widthAnchor.constraint(equalToConstant: 32),
+            image.heightAnchor.constraint(equalToConstant: 32),
+            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            content.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        toolTip = file.path
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
+    }
+
+    override func mouseDown(with event: NSEvent) {}
+
+    override func mouseDragged(with event: NSEvent) {
+        let location = convert(event.locationInWindow, from: nil)
+        let item = NSDraggingItem(pasteboardWriter: file as NSURL)
+        item.setDraggingFrame(NSRect(x: location.x - 20, y: location.y - 20, width: 40, height: 40), contents: icon)
+        beginDraggingSession(with: [item], event: event, source: self)
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        .copy
+    }
+}
+
+private final class PermissionGuide: NSObject, NSWindowDelegate {
+    private let file = URL(fileURLWithPath: "/usr/bin/osascript")
+    private let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
+    private let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 450, height: 196),
+                                styleMask: [.titled, .closable, .utilityWindow],
+                                backing: .buffered, defer: false)
+
+    func show() {
+        panel.title = "PulseDeck Mac 제어 권한"
+        panel.level = .floating
+        panel.hidesOnDeactivate = false
+        panel.delegate = self
+
+        let instruction = NSTextField(wrappingLabelWithString:
+            "기기 제어 및 데이터 접근(손쉬운 사용) 목록에 아래 파일을 끌어다 놓고 스위치를 켜세요.")
+        instruction.font = .systemFont(ofSize: 14)
+        let tile = PermissionFileTile(file: file)
+        let settingsButton = NSButton(title: "시스템 설정 열기", target: self, action: #selector(openSettings))
+        let copyButton = NSButton(title: "경로 복사", target: self, action: #selector(copyPath(_:)))
+        let buttons = NSStackView(views: [settingsButton, copyButton])
+        buttons.spacing = 8
+        let stack = NSStackView(views: [instruction, tile, buttons])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 15
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        guard let content = panel.contentView else { return }
+        content.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
+            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 18),
+            instruction.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            tile.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            tile.heightAnchor.constraint(equalToConstant: 60),
+        ])
+        openSettings()
+        if let screen = NSScreen.main {
+            panel.setFrameTopLeftPoint(NSPoint(x: screen.visibleFrame.minX + 24, y: screen.visibleFrame.maxY - 64))
+        }
+        panel.orderFrontRegardless()
+    }
+
+    @objc private func openSettings() {
+        NSWorkspace.shared.open(settings)
+    }
+
+    @objc private func copyPath(_ sender: NSButton) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(file.path, forType: .string)
+        sender.title = "복사됨"
+    }
+
+    func windowWillClose(_ notification: Notification) { NSApp.terminate(nil) }
+}
+
+if mode == "permissions" {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let guide = PermissionGuide()
+    guide.show()
+    withExtendedLifetime(guide) { app.run() }
+    exit(0)
+}
+
 if mode == "switchApp" {
     let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
     let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)

@@ -19,6 +19,7 @@ import tempfile
 
 ROOT = Path(os.environ.get("PULSE_TLS_DIR", "~/.config/pulsedeck/tls")).expanduser().resolve()
 OPENSSL = next((s for s in (
+    os.environ.get("PULSE_OPENSSL"),
     "/opt/homebrew/opt/openssl@3/bin/openssl",
     "/usr/local/opt/openssl@3/bin/openssl",
     "/opt/homebrew/bin/openssl",

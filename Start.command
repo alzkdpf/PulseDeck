@@ -4,10 +4,15 @@ cd "${0:A:h}"
 umask 077
 label=local.pulsedeck.ipad
 dest="$HOME/Library/Application Support/PulseDeck/runtime"
-python3 tools/devices.py init
+python_executable="${PULSE_PYTHON:-python3}"
+"$python_executable" tools/devices.py init
 if ! launchctl list "$label" >/dev/null 2>&1; then
   mkdir -p "$dest/tools/bin" "$dest/Plugins"
-  /usr/bin/xcrun swiftc tools/Launcher.swift -o "$dest/tools/Launcher.new"
+  if [[ -x tools/Launcher ]]; then
+    cp tools/Launcher "$dest/tools/Launcher.new"
+  else
+    /usr/bin/xcrun swiftc tools/Launcher.swift -o "$dest/tools/Launcher.new"
+  fi
   mv "$dest/tools/Launcher.new" "$dest/tools/Launcher"
   cp pulsedeck "$dest/pulsedeck.new"
   mv "$dest/pulsedeck.new" "$dest/pulsedeck"
@@ -20,7 +25,11 @@ if ! launchctl list "$label" >/dev/null 2>&1; then
     cp -R "$plugin" "$dest/Plugins/"
   done
   : > "$dest/server.log"
-  launchctl submit -l "$label" -e "$dest/server.log" -- "$dest/pulsedeck" --check-shortcut-permissions
+  if [[ -n "${PULSE_PYTHON:-}" ]]; then
+    launchctl submit -l "$label" -e "$dest/server.log" -- /usr/bin/env "PULSE_PYTHON=$PULSE_PYTHON" "$dest/pulsedeck" --check-shortcut-permissions
+  else
+    launchctl submit -l "$label" -e "$dest/server.log" -- "$dest/pulsedeck" --check-shortcut-permissions
+  fi
 fi
 for attempt in {1..40}; do
   pid=$(launchctl list "$label" | awk '/"PID" =/ {gsub(";", "", $3); print $3}')

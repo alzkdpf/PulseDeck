@@ -2,7 +2,7 @@
 use chrono::{DateTime, Local, NaiveDate};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     env,
     fs::{self, File},
     io::{Read, Seek, SeekFrom},
@@ -53,8 +53,29 @@ struct Session {
     fallback: Total,
     previous: Option<(u64, u64)>,
     model: Option<(i64, String)>,
+    skills: BTreeSet<String>,
+    mcp: BTreeSet<String>,
 }
 impl Session {
+    fn metadata_name(value: &Value) -> Option<&str> {
+        value.as_str().filter(|name| {
+            !name.is_empty() && name.len() <= 96
+                && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-.:".contains(&byte))
+        })
+    }
+
+    fn observe_tool(&mut self, name: &Value, skill: &Value) {
+        let Some(name) = Self::metadata_name(name) else { return };
+        if name.eq_ignore_ascii_case("skill") && self.skills.len() < 24
+            && let Some(skill) = Self::metadata_name(skill)
+        {
+            self.skills.insert(skill.into());
+        }
+        if name.starts_with("mcp__") && self.mcp.len() < 24 {
+            self.mcp.insert(name.into());
+        }
+    }
+
     fn observe_model(&mut self, t: i64, value: &Value) {
         if let Some(model) = value.as_str()
             && !model.is_empty()
@@ -82,6 +103,9 @@ impl Session {
             self.observe_model(t, &p["model"]);
         }
         match row["type"].as_str().unwrap_or_default() {
+            "response_item" if p["type"] == "function_call" => {
+                self.observe_tool(&p["name"], &Value::Null);
+            }
             "session_meta" => {
                 self.sub = p["parent_thread_id"].is_string() || p["source"]["subagent"].is_object()
             }
@@ -137,6 +161,11 @@ impl Session {
             "assistant" => {
                 if row["isApiErrorMessage"] != true {
                     self.observe_model(t, &msg["model"]);
+                    if let Some(parts) = msg["content"].as_array() {
+                        for part in parts.iter().filter(|part| part["type"] == "tool_use") {
+                            self.observe_tool(&part["name"], &part["input"]["skill"]);
+                        }
+                    }
                 }
                 self.observe(
                     t,
@@ -179,6 +208,11 @@ impl Session {
             "error" => self.observe(t, true),
             "gemini" => {
                 self.observe_model(t, &row["model"]);
+                if let Some(calls) = row["toolCalls"].as_array() {
+                    for call in calls {
+                        self.observe_tool(&call["name"], &Value::Null);
+                    }
+                }
                 self.observe(
                     t,
                     !row["toolCalls"]
@@ -370,7 +404,7 @@ fn service(id: &str, root: PathBuf, now: i64, date: NaiveDate, live: &Value) -> 
             };
             let link = format!("{id}/{key}");
             d.agents.push(
-                json!({"name":format!("{label} {suffix}"),"status":status,"updated":s.updated,"link":link,"model":s.model.map(|(_, model)| model),"input":(d.total.input>before.0).then_some(d.total.input-before.0),"output":(d.total.output>before.1).then_some(d.total.output-before.1)}),
+                json!({"name":format!("{label} {suffix}"),"status":status,"updated":s.updated,"link":link,"model":s.model.map(|(_, model)| model),"skills":s.skills,"mcp":s.mcp,"input":(d.total.input>before.0).then_some(d.total.input-before.0),"output":(d.total.output>before.1).then_some(d.total.output-before.1)}),
             );
         }
     }
@@ -450,6 +484,17 @@ pub fn collect() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn records_only_restricted_skill_and_mcp_names() {
+        let mut session = Session::default();
+        session.observe_tool(&json!("Skill"), &json!("engineering:review"));
+        session.observe_tool(&json!("Skill"), &json!("user prompt with spaces"));
+        session.observe_tool(&json!("mcp__docs__search"), &json!("private query"));
+        session.observe_tool(&json!("shell"), &json!("ignored"));
+        assert_eq!(session.skills, BTreeSet::from(["engineering:review".into()]));
+        assert_eq!(session.mcp, BTreeSet::from(["mcp__docs__search".into()]));
+    }
 
     #[test]
     fn codex_deduplicates_records_and_preserves_completion() {

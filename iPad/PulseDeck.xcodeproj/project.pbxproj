@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		000000000000000000000026 /* EnrollmentQR.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000025 /* EnrollmentQR.swift */; };
 		000000000000000000000023 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000022 /* Assets.xcassets */; };
 		00000000000000000000001E /* Client.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000014 /* Client.swift */; };
 		00000000000000000000001F /* Deck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000015 /* Deck.swift */; };
@@ -14,6 +15,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		000000000000000000000025 /* EnrollmentQR.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnrollmentQR.swift; sourceTree = "<group>"; };
 		000000000000000000000022 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		000000000000000000000006 /* PulseDeck.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PulseDeck.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000014 /* Client.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Client.swift; sourceTree = "<group>"; };
@@ -46,6 +48,7 @@
 				000000000000000000000014 /* Client.swift */,
 				000000000000000000000015 /* Deck.swift */,
 				000000000000000000000016 /* Pair.swift */,
+				000000000000000000000025 /* EnrollmentQR.swift */,
 				000000000000000000000022 /* Assets.xcassets */,
 			);
 			path = PulseDeck.swiftpm/Sources;
@@ -126,6 +129,7 @@
 				00000000000000000000001E /* Client.swift in Sources */,
 				00000000000000000000001F /* Deck.swift in Sources */,
 				000000000000000000000020 /* Pair.swift in Sources */,
+				000000000000000000000026 /* EnrollmentQR.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

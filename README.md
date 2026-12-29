@@ -1,5 +1,15 @@
 # Pulse Deck · 네이티브 iPad 전용
 
+## Mac 앱과 QR 등록
+
+[GitHub Releases의 Mac 앱 DMG](https://github.com/alzkdpf/PulseDeck/releases/tag/v0.3.0-mac.1)를 내려받고 **PulseDeck.app**을 **Applications** 폴더로 옮긴 뒤 실행합니다. 이 빌드는 Apple Silicon 및 macOS 14 이상용이며 서버와 Python 런타임을 포함합니다. 개발용 DMG는 Developer ID 공증을 거치지 않았습니다. macOS가 실행을 차단하면 파일 출처를 확인한 뒤 시스템 설정에서 해당 앱의 실행을 승인하세요.
+
+1. Mac 앱에서 **서버 시작**을 누릅니다. 단축키 권한 안내가 열리면 창의 `osascript` 항목을 **기기 제어 및 데이터 접근** 목록으로 끌어다 놓고 스위치를 켭니다. 목록에서 드롭을 받을 수 없으면 **경로 복사**를 누르고 목록의 **+ → ⌘⇧G**에서 붙여넣습니다.
+2. **등록 QR 만들기**를 누릅니다. USB는 iPad를 케이블로 연결하고, LAN을 선택한 경우에는 두 기기를 같은 사설 네트워크에 연결합니다.
+3. 최신 iPad PulseDeck의 **Mac 연결 관리 → Mac 등록 QR 스캔**에서 QR을 읽고, Mac 앱에 표시된 암호를 입력합니다. QR에는 암호화된 등록 데이터가 들어가며 암호는 Mac 화면에 별도로 표시합니다. 기존 연결 파일과 이미 등록한 Mac도 계속 사용할 수 있습니다.
+
+AI 모니터에서 세션을 선택하면 상세가 오른쪽 패널에 열립니다. 상세의 세션 상태와 사용량은 서버 갱신 주기에 따라 업데이트됩니다. 지원되는 CLI 로그에서 확인한 스킬과 MCP 도구 호출 이름을 표시합니다.
+
 ## 새 Mac에 서버 설치하기
 
 Mac 터미널에서 아래 한 줄을 실행하면 PulseDeck 서버를 설치하거나 업데이트하고, 서버를 시작한 뒤 Claude Code 한도 수집기를 연결합니다. iPad에 최신 PulseDeck 앱이 이미 설치되어 있다면 그대로 사용하세요.

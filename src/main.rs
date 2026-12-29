@@ -10,7 +10,7 @@ use std::{
     io,
     net::Ipv4Addr,
     process::Command,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}},
     time::Duration,
 };
 use sysinfo::System;
@@ -63,6 +63,23 @@ async fn show_shortcut_permission_help(error: &str) -> String {
     let Some((pane, message)) = shortcut_permission_help(error) else {
         return error.to_owned();
     };
+    static GUIDE_OPEN: AtomicBool = AtomicBool::new(false);
+    if pane == "Privacy_Accessibility" {
+        if GUIDE_OPEN.swap(true, Ordering::AcqRel) {
+            return format!("{message}\n{error}");
+        }
+        if let Ok(exe) = std::env::current_exe()
+            && let Ok(mut guide) = tokio::process::Command::new(exe.with_file_name("tools").join("Launcher"))
+                .arg("permissions").kill_on_drop(true).spawn()
+        {
+            tokio::spawn(async move {
+                let _ = guide.wait().await;
+                GUIDE_OPEN.store(false, Ordering::Release);
+            });
+            return format!("Mac의 PulseDeck 권한 안내 창에서 osascript을 설정 목록으로 드래그하세요.\n{error}");
+        }
+        GUIDE_OPEN.store(false, Ordering::Release);
+    }
     let _ = tokio::process::Command::new("/usr/bin/open")
         .arg(format!("x-apple.systempreferences:com.apple.preference.security?{pane}"))
         .status()
@@ -316,7 +333,7 @@ async fn action(app: App, device: Device, data: Value) -> Value {
             let Ok(exe) = std::env::current_exe() else {
                 return fail;
             };
-            let mut cmd = Command::new("/usr/bin/python3");
+            let mut cmd = Command::new(std::env::var_os("PULSE_PYTHON").unwrap_or_else(|| "/usr/bin/python3".into()));
             cmd.arg("-I")
                 .arg(exe.parent().unwrap().join("tools/processes.py"));
             if data["action"] == "stopProcess" {
