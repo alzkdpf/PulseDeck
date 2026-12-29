@@ -6,6 +6,7 @@ mod usage;
 mod usb;
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     io,
     net::Ipv4Addr,
     process::Command,
@@ -79,6 +80,23 @@ fn sound() -> Option<u64> {
     .ok()
 }
 
+fn shortcut(action: &str, script: &str) -> bool {
+    match Command::new("/usr/bin/osascript").args(["-e", script]).output() {
+        Ok(output) if output.status.success() => {
+            eprintln!("mac-control: {action}: System Events accepted the shortcut");
+            true
+        }
+        Ok(output) => {
+            eprintln!("mac-control: {action}: {}: {}", output.status, String::from_utf8_lossy(&output.stderr).trim());
+            false
+        }
+        Err(error) => {
+            eprintln!("mac-control: {action}: {error}");
+            false
+        }
+    }
+}
+
 fn switch_application() -> bool {
     // Keep the focus check optional so it cannot prevent the shortcut itself.
     let script = r#"
@@ -136,6 +154,12 @@ fn execute(action: &str, value: Option<u64>) -> bool {
             .is_some();
         }
         "nextWindow" => return switch_application(),
+        "showDesktop" => {
+            return shortcut(action, r#"tell application "System Events" to key code 103"#);
+        }
+        "lockScreen" => {
+            return shortcut(action, r#"tell application "System Events" to keystroke "q" using {command down, control down}"#);
+        }
         "copy" | "paste" | "undo" | "redo" | "save" | "spotlight" => {
             let key = match action {
                 "copy" => 8,
@@ -151,7 +175,7 @@ fn execute(action: &str, value: Option<u64>) -> bool {
             };
             let script =
                 format!(r#"tell application "System Events" to key code {key} using {modifiers}"#);
-            return run("/usr/bin/osascript", &["-e", &script]).is_some();
+            return shortcut(action, &script);
         }
         "terminal" => "Terminal",
         "safari" => "Safari",
@@ -205,10 +229,44 @@ fn execute(action: &str, value: Option<u64>) -> bool {
 }
 async fn action(app: App, device: Device, data: Value) -> Value {
     if data["action"] == "ping" {
-        return json!({"ok":true});
+        return json!({"ok":true,"pong":data["id"].as_u64()});
     }
     if app.test_mode {
         return json!({"ok":false});
+    }
+    if data["action"] == "checkMacControls" && device.allowed() {
+        let mut probe = tokio::process::Command::new("/usr/bin/osascript");
+        probe.kill_on_drop(true).args([
+            "-e", r#"tell application "System Events" to count windows of (first application process whose frontmost is true)"#,
+        ]);
+        let message = match tokio::time::timeout(Duration::from_secs(10), probe.output()).await {
+            Ok(Ok(output)) if output.status.success() => "System Events에 연결하고 활성 앱의 창을 읽었습니다. 앱 전환과 단축키 입력 결과는 Mac의 server.log에서 확인하세요.".into(),
+            Ok(Ok(output)) => String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            Ok(Err(error)) => error.to_string(),
+            Err(_) => "권한 확인 시간이 초과되었습니다. Mac에 승인 창이 열려 있는지 확인하세요.".into(),
+        };
+        eprintln!("mac-control: checkMacControls: {message}");
+        return json!({"ok":true,"controlStatus":message});
+    }
+    if let Some(mode @ ("switchApp" | "hideApps" | "restoreApps")) = data["action"].as_str() {
+        let mode = mode.to_owned();
+        return tokio::task::spawn_blocking(move || {
+            let fail = json!({"ok":false,"error":"Mac 앱 제어를 실행하지 못했습니다."});
+            let Ok(_guard) = app.control.lock() else { return fail; };
+            let Ok(exe) = std::env::current_exe() else { return fail; };
+            if !device.allowed() { return fail; }
+            let output = Command::new(exe.with_file_name("tools").join("Launcher"))
+                .arg(&mode)
+                .output();
+            let result: Value = match output {
+                Ok(output) if output.status.success() =>
+                    serde_json::from_slice(&output.stdout).unwrap_or(fail),
+                Ok(output) => json!({"ok":false,"error":format!("{}: {}",output.status,String::from_utf8_lossy(&output.stderr).trim())}),
+                Err(error) => json!({"ok":false,"error":error.to_string()}),
+            };
+            eprintln!("mac-control: {mode}: {}", result["error"].as_str().unwrap_or("Mac helper accepted the request"));
+            result
+        }).await.unwrap_or(json!({"ok":false}));
     }
     if let Some(mode @ ("listApps" | "launchApp" | "openWebsite")) = data["action"].as_str() {
         let mode = mode.to_owned();
@@ -328,12 +386,91 @@ fn metrics(app: App) {
         }
     });
 }
-fn address() -> Option<Ipv4Addr> {
+fn default_interface() -> Option<String> {
     let route = run("/sbin/route", &["-n", "get", "default"])?;
-    let iface = route
+    route
         .lines()
-        .find_map(|s| s.trim().strip_prefix("interface: "))?;
-    let ip: Ipv4Addr = run("/usr/sbin/ipconfig", &["getifaddr", iface])?
+        .find_map(|s| s.trim().strip_prefix("interface: ").map(str::to_owned))
+}
+fn parse_network_counters(stats: &str) -> BTreeMap<String, (u64, u64)> {
+    let mut lines = stats.lines();
+    let header: Vec<_> = lines.next().unwrap_or_default().split_whitespace().collect();
+    let Some(received) = header.iter().rev().position(|field| *field == "Ibytes") else {
+        return BTreeMap::new();
+    };
+    let Some(sent) = header.iter().rev().position(|field| *field == "Obytes") else {
+        return BTreeMap::new();
+    };
+    lines.filter_map(|line| {
+        let mut fields = line.split_whitespace();
+        let name = fields.next()?;
+        if name.starts_with("lo") || name.ends_with('*') || !fields.nth(1)?.starts_with("<Link#") {
+            return None;
+        }
+        // Some link rows omit the Address column; the byte columns are at fixed offsets from the end.
+        let tail: Vec<_> = fields.rev().collect();
+        Some((name.into(), (tail.get(received)?.parse().ok()?, tail.get(sent)?.parse().ok()?)))
+    }).collect()
+}
+
+#[cfg(test)]
+#[test]
+fn reads_link_counters_when_netstat_omits_the_address() {
+    let stats = "\
+Name Mtu Network Address Ipkts Ierrs Ibytes Opkts Oerrs Obytes Coll
+en0 1500 <Link#2> aa:bb:cc:dd:ee:ff 40 0 1200 25 0 800 0
+utun2 1500 <Link#7> 15 0 450 5 0 100 0
+en0 1500 192.168.0 192.168.0.5 40 0 1200 25 0 800 0
+lo0 16384 <Link#1> 10 0 300 10 0 300 0
+en1* 1500 <Link#8> 0 0 0 0 0 0 0";
+    assert_eq!(
+        parse_network_counters(stats),
+        BTreeMap::from([("en0".into(), (1200, 800)), ("utun2".into(), (450, 100))])
+    );
+}
+fn network_metrics(app: App) {
+    std::thread::spawn(move || {
+        let ports = run("/usr/sbin/networksetup", &["-listallhardwareports"]).unwrap_or_default();
+        let labels: BTreeMap<_, _> = ports.split("\n\n").filter_map(|block| {
+            let name = block.lines().find_map(|line| line.strip_prefix("Hardware Port: "))?;
+            let id = block.lines().find_map(|line| line.strip_prefix("Device: "))?;
+            Some((id, name))
+        }).collect();
+        let mut previous = BTreeMap::new();
+        let mut at = std::time::Instant::now();
+        let mut sample_id = 0_u64;
+        loop {
+            let counters = run("/usr/sbin/netstat", &["-ibn"])
+                .map(|stats| parse_network_counters(&stats)).unwrap_or_default();
+            let time = std::time::Instant::now();
+            let seconds = time.duration_since(at).as_secs_f64();
+            let route = default_interface();
+            let automatic = route.as_ref().filter(|name| counters.contains_key(*name))
+                .or_else(|| counters.keys().find(|name| name.starts_with("en")))
+                .or_else(|| counters.keys().next());
+            let adapters: Vec<_> = counters.iter().map(|(name, (received, sent))| {
+                let rate = previous.get(name).and_then(|(rx, tx)| {
+                    let rx = received.checked_sub(*rx)?;
+                    let tx = sent.checked_sub(*tx)?;
+                    Some(json!({"download": rx as f64 * 8.0 / seconds / 1e6, "upload": tx as f64 * 8.0 / seconds / 1e6}))
+                });
+                json!({"id":name,"name":labels.get(name.as_str()),"rates":rate})
+            }).collect();
+            sample_id += 1;
+            let mut data = app.data.lock().unwrap();
+            data["network"] = adapters.iter().find(|adapter| automatic.is_some_and(|name| adapter["id"] == *name))
+                .map(|adapter| adapter["rates"].clone()).unwrap_or_default();
+            data["networkAdapters"] = json!({"automatic":automatic,"sample":sample_id,"adapters":adapters});
+            drop(data);
+            previous = counters;
+            at = time;
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    });
+}
+fn address() -> Option<Ipv4Addr> {
+    let iface = default_interface()?;
+    let ip: Ipv4Addr = run("/usr/sbin/ipconfig", &["getifaddr", &iface])?
         .parse()
         .ok()?;
     ip.is_private().then_some(ip)
@@ -388,6 +525,7 @@ async fn main() -> io::Result<()> {
         refresh(app.clone(), "usage", 30, usage::collect);
         refresh(app.clone(), "quota", 180, quota::collect);
         metrics(app.clone());
+        network_metrics(app.clone());
     }
     if let Some(path) = usb_test_socket {
         return usb::serve(path.into(), acceptor, root, app).await;

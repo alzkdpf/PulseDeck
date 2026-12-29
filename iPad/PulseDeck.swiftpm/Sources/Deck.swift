@@ -1,16 +1,21 @@
 import SwiftUI
 import UIKit
+import Charts
 
 @main struct PulseDeckApp: App {
     @StateObject private var client = Client()
     @Environment(\.scenePhase) private var phase
+    @AppStorage("deck.keepScreenAwake") private var keepScreenAwake = true
     var body: some Scene {
         WindowGroup {
-            Deck().environmentObject(client)
-                .onAppear { client.connect() }
-                .onChange(of: phase) { _, p in
-                    if p == .active { client.connect() }
+            Deck(keepScreenAwake: $keepScreenAwake).environmentObject(client)
+                .onChange(of: phase, initial: true) { _, p in
+                    UIApplication.shared.isIdleTimerDisabled = keepScreenAwake && p == .active
+                    if p == .active && !client.online { client.connect() }
                     if p == .background { client.stop() }
+                }
+                .onChange(of: keepScreenAwake) { _, enabled in
+                    UIApplication.shared.isIdleTimerDisabled = enabled && phase == .active
                 }
         }
     }
@@ -18,6 +23,7 @@ import UIKit
 
 struct Deck: View {
     @EnvironmentObject var client: Client
+    @Binding var keepScreenAwake: Bool
     @State var editing = false
     @State var pairing = false
     @State var monitor = false
@@ -53,6 +59,35 @@ struct Deck: View {
     let panel = Color(red:0.084,green:0.106,blue:0.15)
     let providers = ["Codex","Claude","Gemini"]
     var current: String { page.isEmpty ? profile : page }
+    private var home: Bool { current == "일상" }
+    private let macKeys = [
+        ("spotlight", "Spotlight", "magnifyingglass"),
+        ("switchApp", "앱 전환", "macwindow.on.rectangle"),
+        ("showDesktop", "데스크탑 보기", "desktopcomputer"),
+        ("hideApps", "모든 창 숨기기", "eye.slash"),
+        ("restoreApps", "숨긴 앱 복원", "arrow.uturn.backward"),
+        ("lockScreen", "Mac 화면 잠금", "lock")
+    ]
+
+    private func selectTab(_ item: String) {
+        editing = false
+        dragging = nil
+        if ["플러그인", "AI 모니터", "프로세스"].contains(item) {
+            page = item
+        } else {
+            profile = item
+            page = ""
+        }
+    }
+
+    private func swipeTab(_ drag: DragGesture.Value, allowPlugin: Bool = false) {
+        guard !editing, !pairing, (page != "플러그인" || allowPlugin),
+              abs(drag.translation.width) > 70,
+              abs(drag.translation.width) > 1.7 * abs(drag.translation.height),
+              let index = profiles.firstIndex(of:current) else { return }
+        let next = index + (drag.translation.width < 0 ? 1 : -1)
+        if profiles.indices.contains(next) { selectTab(profiles[next]) }
+    }
     var slots: [String] {
         let home = "terminal codex safari finder obsidian capture claude gemini monitor notes calendar calculator music settings spotlight"
         let layouts = ["일상":home,"미디어":"music playPause mute safari capture notes","시스템":"monitor settings terminal finder calculator spotlight nextWindow capture mute calendar"]
@@ -93,6 +128,11 @@ struct Deck: View {
                     Image(systemName:"waveform").foregroundStyle(mint).font(.largeTitle)
                     if !narrow { Text("Pulse Deck").font(.system(size:30,weight:.heavy,design:.rounded)) }
                     Spacer()
+                    Toggle(isOn:$keepScreenAwake) {
+                        if narrow { Image(systemName:"sun.max") }
+                        else { Text("iPad 화면 켜두기") }
+                    }
+                    .fixedSize().accessibilityLabel("iPad 화면 켜두기")
                     Menu {
                         ForEach(client.hosts) { host in Button(host.name + " · " + (host.ip == Pairing.usbHost ? "USB" : host.ip)) { client.select(host.id) } }
                         Button("Mac 연결 관리", systemImage:"lock.laptopcomputer") { pairing = true }
@@ -117,16 +157,15 @@ struct Deck: View {
                                 .background(editing ? mint.opacity(0.2):panel,in:.rect(cornerRadius:13))
                         }.foregroundStyle(editing ? mint:.white)
                     }
-                }.font(.headline)
+                }.font(.headline).contentShape(Rectangle())
+                    .simultaneousGesture(DragGesture(minimumDistance:30).onEnded { swipeTab($0, allowPlugin:true) })
                 Divider()
                 HStack {
                     ScrollView(.horizontal,showsIndicators:false) {
                         HStack {
                             ForEach(profiles,id:\.self) { item in
                                 Button(names[item] ?? item) {
-                                    editing = false; dragging = nil
-                                    if item == "플러그인" || item == "AI 모니터" || item == "프로세스" { page = item }
-                                    else { profile = item; page = "" }
+                                    selectTab(item)
                                 }.font(.headline).padding(.horizontal,16).frame(height:46)
                                 .foregroundStyle(current == item ? mint:.white.opacity(0.68))
                                 .background(mint.opacity(current == item ? 0.14:0),in:.rect(cornerRadius:13))
@@ -136,7 +175,7 @@ struct Deck: View {
                     if wide { Text(editing ? "탭으로 변경 · 드래그로 교환" : client.status).font(.subheadline).foregroundStyle(.secondary).fixedSize() }
                 }
                 if !wide { Text(editing ? "탭으로 변경 · 드래그로 교환" : client.status).font(.caption) }
-                if page != "AI 모니터" && page != "프로세스" {
+                if !home && page != "AI 모니터" && page != "프로세스" {
                     HStack(spacing:12) {
                         ForEach(providers,id:\.self) { name in
                             Button { editing = false; page = "AI 모니터" } label: { summary(name,narrow) }
@@ -148,7 +187,9 @@ struct Deck: View {
                         let count = narrow ? 3 : 5
                         let height = min(240,max(100,(area.size.height-32)/3))
                         if page == "프로세스" { ProcessList() } else { ScrollView {
-                            if page == "AI 모니터" {
+                            if home {
+                                homeSections(width:area.size.width)
+                            } else if page == "AI 모니터" {
                                 VStack(spacing:16) { Monitor(state:client.state,width:area.size.width) }
                             } else if page == "플러그인" && (client.state?.plugins ?? []).isEmpty {
                                 ContentUnavailableView("연결된 플러그인이 없습니다",systemImage:"puzzlepiece.extension")
@@ -156,7 +197,7 @@ struct Deck: View {
                                 LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:14),count:count),spacing:14) {
                                     if page == "플러그인" {
                                         ForEach(client.state?.plugins ?? []) { item in
-                                            Pad(title:item.title ?? item.id,image:item.image,color:mint) { down in
+                                            Pad(title:item.title ?? item.id,image:item.image,color:mint,momentary:true) { down in
                                                 client.send("plugin",id:item.id,down:down)
                                             }.frame(height:height).disabled(!client.online || item.online == false).opacity(item.online == false ? 0.4:1)
                                         }
@@ -166,7 +207,7 @@ struct Deck: View {
                                 }.padding(.vertical,2)
                             }
                         }.id(current) }
-                    }
+                    }.simultaneousGesture(DragGesture(minimumDistance:30).onEnded { swipeTab($0) })
                     if wide && page != "AI 모니터" { systemPanel.frame(width:min(238,g.size.width * 0.19)) }
                 }
                 if !wide && page != "AI 모니터" {
@@ -203,6 +244,128 @@ struct Deck: View {
 
         .preferredColorScheme(.dark)
     }
+    private func homeSections(width: CGFloat) -> some View {
+        VStack(alignment:.leading,spacing:14) {
+            networkPanel(wide:width >= 620)
+            let sections = width >= 680 ? AnyLayout(HStackLayout(alignment:.top,spacing:14)) : AnyLayout(VStackLayout(spacing:14))
+            sections {
+                VStack(alignment:.leading,spacing:12) {
+                    HStack {
+                        Text("Mac 제어").font(.headline)
+                        Spacer()
+                        Button { client.send("checkMacControls") } label: {
+                            Label("권한 진단",systemImage:"stethoscope").font(.caption)
+                        }.foregroundStyle(mint)
+                    }
+                    LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:3),spacing:8) {
+                        ForEach(macKeys,id:\.0) { action,title,symbol in
+                            macControl(action, title:title, symbol:symbol)
+                        }
+                    }
+                }.padding(14).frame(maxWidth:.infinity,alignment:.leading).background(panel,in:.rect(cornerRadius:18))
+                    .disabled(editing || !client.online)
+                VStack(alignment:.leading,spacing:12) {
+                    Text("내 단축키").font(.headline)
+                    LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:width >= 680 ? 2 : 3),spacing:8) {
+                        ForEach(slots,id:\.self) { id in configuredKey((id,id)).frame(height:106) }
+                    }
+                }.padding(14).frame(maxWidth:.infinity,alignment:.leading).background(panel,in:.rect(cornerRadius:18))
+            }
+        }.padding(.vertical,2)
+    }
+
+    private func macControl(_ action: String, title: String, symbol: String) -> some View {
+        let label = VStack(spacing:7) {
+            Image(systemName:symbol).font(.title2).foregroundStyle(action == "lockScreen" ? .orange : mint)
+            Text(title).font(.subheadline.bold()).multilineTextAlignment(.center).lineLimit(2)
+            if action == "lockScreen" { Text("길게 누르기").font(.caption2).foregroundStyle(.secondary) }
+        }.padding(5).frame(maxWidth:.infinity).frame(height:82)
+            .background(.white.opacity(0.05),in:.rect(cornerRadius:12)).contentShape(Rectangle())
+        return Group {
+            if action == "lockScreen" {
+                label.onLongPressGesture(minimumDuration:0.7) { client.send(action) }
+                    .accessibilityElement(children:.combine).accessibilityAddTraits(.isButton)
+                    .accessibilityAction(named:Text("Mac 잠그기")) { client.send(action) }
+            } else {
+                Button { client.send(action) } label: { label }
+            }
+        }
+    }
+
+    private func networkPanel(wide: Bool) -> some View {
+        let usb = client.preferUSB || client.hosts.first(where: { $0.id == client.selected })?.ip == Pairing.usbHost
+        let end = client.networkHistory.last?.id ?? Date()
+        let layout = wide ? AnyLayout(HStackLayout(spacing:18)) : AnyLayout(VStackLayout(spacing:12))
+        return VStack(alignment:.leading,spacing:12) {
+            HStack {
+                Text("네트워크 상태").font(.headline)
+                Spacer()
+                Label(client.online ? (usb ? "USB 연결됨" : "LAN 연결됨") : client.status,
+                      systemImage:usb ? "cable.connector" : "network")
+                    .font(.caption).foregroundStyle(client.online ? mint : .secondary)
+            }
+            if let network = client.state?.networkAdapters {
+                let activeLabel = network.adapters.first { $0.id == client.activeAdapter }?.label
+                let selection = client.selectedAdapter == nil
+                    ? activeLabel.map { "자동 · \($0)" } ?? "자동"
+                    : activeLabel ?? client.selectedAdapter ?? "자동"
+                Menu {
+                    Button {
+                        client.selectAdapter(nil)
+                    } label: {
+                        Label("자동",systemImage:client.selectedAdapter == nil ? "checkmark" : "network")
+                    }
+                    ForEach(network.adapters) { adapter in
+                        Button {
+                            client.selectAdapter(adapter.id)
+                        } label: {
+                            Label(adapter.label,systemImage:client.selectedAdapter == adapter.id ? "checkmark" : "network")
+                        }
+                    }
+                } label: {
+                    Label(selection,
+                          systemImage:"chevron.up.chevron.down").font(.caption)
+                        .padding(.horizontal,9).padding(.vertical,6).background(.white.opacity(0.07),in:.capsule)
+                }.accessibilityLabel("Mac 네트워크 어댑터 선택")
+                if network.adapters.isEmpty || (client.selectedAdapter != nil && !network.adapters.contains(where: { $0.id == client.selectedAdapter })) {
+                    Text(network.adapters.isEmpty ? "Mac에서 읽을 수 있는 활성 어댑터가 없습니다." : "선택한 어댑터가 연결되어 있지 않습니다.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if client.networkRates == nil {
+                    Text("송수신 속도 측정 중").font(.caption).foregroundStyle(.secondary)
+                }
+            } else if client.online && client.state?.network == nil {
+                Text("Mac 서버에서 어댑터 정보를 받지 못했습니다. 서버 버전을 확인하세요.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            layout {
+                HStack(spacing:12) {
+                    networkMetric("왕복 지연", client.latency, unit:"ms")
+                    networkMetric("Mac 다운로드", client.networkRates?.download, unit:"Mbps")
+                    networkMetric("Mac 업로드", client.networkRates?.upload, unit:"Mbps")
+                }
+                if client.networkHistory.count > 1 {
+                    Chart(client.networkHistory) { sample in
+                        LineMark(x:.value("시각", sample.id), y:.value("Mbps", sample.rates.download))
+                            .foregroundStyle(by:.value("방향", "다운로드"))
+                        LineMark(x:.value("시각", sample.id), y:.value("Mbps", sample.rates.upload))
+                            .foregroundStyle(by:.value("방향", "업로드"))
+                    }.chartXScale(domain:end.addingTimeInterval(-60)...end)
+                        .chartForegroundStyleScale(["다운로드":Color.purple, "업로드":Color.cyan])
+                        .chartXAxis(.hidden).chartYAxis(.hidden)
+                        .frame(height:72).accessibilityLabel("최근 60초 Mac 다운로드 및 업로드")
+                }
+            }
+        }.padding(14).background(panel,in:.rect(cornerRadius:18))
+    }
+
+    private func networkMetric(_ title: String, _ value: Double?, unit: String) -> some View {
+        VStack(alignment:.leading,spacing:5) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(value.map { $0.formatted(.number.precision(.fractionLength(0...1))) + " " + unit } ?? "—")
+                .font(.headline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.75)
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }
+
     func summary(_ name:String,_ narrow:Bool) -> some View {
         let id = name.lowercased()
         let u = client.state?.usage?.first { $0.id.lowercased() == id }
@@ -286,7 +449,7 @@ struct Deck: View {
         let custom = spec.color > 0 && KeySpec.palette.indices.contains(spec.color)
         let color = custom ? KeySpec.palette[spec.color] : tint(action)
         let symbol = spec.web ? "globe" : spec.app ? "app" : icons[action] ?? "puzzlepiece.extension"
-        let pad = Pad(title:title,image:app?.image ?? plugin?.image,color:color,symbol:action.isEmpty ? "plus" : symbol) { down in
+        let pad = Pad(title:title,image:app?.image ?? plugin?.image,color:color,symbol:action.isEmpty ? "plus" : symbol,momentary:plugin != nil) { down in
             perform(spec,down:down)
         }.id(action)
          .disabled(editing || !client.online || plugin?.online == false || action.isEmpty)
@@ -319,6 +482,7 @@ struct Pad: View {
     let image: String?
     let color: Color
     var symbol: String = "puzzlepiece.extension"
+    var momentary = false
     let edge: (Bool) -> Void
     @GestureState private var pressed = false
     @State private var sent = false
@@ -338,7 +502,9 @@ struct Pad: View {
         .scaleEffect(pressed ? 0.95:1).animation(.easeOut(duration:0.1),value:pressed)
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance:0).updating($pressed) { _, p, _ in p = true }
-            .onChanged { _ in if !sent { sent = true; UIImpactFeedbackGenerator(style:.light).impactOccurred(); edge(true) } }.onEnded { _ in release() })
+            .onChanged { _ in if !sent { sent = true; UIImpactFeedbackGenerator(style:.light).impactOccurred(); edge(true) } }.onEnded { _ in release() },
+                 including:momentary ? .all : .none)
+        .onTapGesture { if !momentary { UIImpactFeedbackGenerator(style:.light).impactOccurred(); edge(true); edge(false) } }
         .onChange(of:pressed) { _, down in if !down { release() } }.onDisappear { release() }
         .accessibilityAddTraits(.isButton).accessibilityAction { edge(true); edge(false) }
     }

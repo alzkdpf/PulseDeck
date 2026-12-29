@@ -99,6 +99,9 @@ pub fn acceptor(root: &Path) -> io::Result<TlsAcceptor> {
     roots
         .add(CertificateDer::from_pem_file(root.join("ca.pem")).map_err(io::Error::other)?)
         .map_err(io::Error::other)?;
+    // Keep the existing TLS 1.3 provider and compatibility with enrolled clients.
+    // rustls deprecates ring for its lack of post-quantum key exchange.
+    #[allow(deprecated)]
     let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
     let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider.clone())
         .build()

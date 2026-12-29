@@ -10,17 +10,85 @@ func reply(_ data: [String:Any]) -> Never {
     FileHandle.standardOutput.write(try! JSONSerialization.data(withJSONObject:data,options:.withoutEscapingSlashes))
     exit(0)
 }
-func launch(_ url: URL) -> Never {
+func openURL(_ url: URL) -> Bool {
     let task = Process()
     task.executableURL = URL(fileURLWithPath:"/usr/bin/open")
     task.arguments = [url.isFileURL ? url.path : url.absoluteString]
     do {
         try task.run()
         task.waitUntilExit()
-        if task.terminationStatus == 0 { reply(["ok":true]) }
+        return task.terminationStatus == 0
     } catch {}
+    return false
+}
+func launch(_ url: URL) -> Never {
+    if openURL(url) { reply(["ok":true]) }
     reply(["ok":false,"error":"Mac에서 열 수 없습니다."])
 }
+if mode == "switchApp" {
+    let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+        as? [[String: Any]] ?? []
+    for window in windows where window[kCGWindowLayer as String] as? Int == 0 {
+        guard let pid = window[kCGWindowOwnerPID as String] as? pid_t, pid != front,
+              let app = NSRunningApplication(processIdentifier: pid),
+              app.activationPolicy == .regular, !app.isHidden, let url = app.bundleURL else { continue }
+        guard openURL(url) else { reply(["ok":false,"error":"Mac에서 전환 대상 앱을 열지 못했습니다."]) }
+        for _ in 0..<10 {
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
+                reply(["ok":true])
+            }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow:0.1))
+        }
+        reply(["ok":false,"error":"앱 열기 요청은 성공했지만 전환 대상이 활성화되지 않았습니다."])
+    }
+    reply(["ok":false,"error":"전환할 다른 앱 창이 없습니다. Mac에서 두 앱을 열어 주세요."])
+}
+
+if mode == "hideApps" || mode == "restoreApps" {
+    struct HiddenApp: Codable, Equatable {
+        let pid: pid_t
+        let launched: Date
+        init?(_ app: NSRunningApplication) {
+            guard let date = app.launchDate else { return nil }
+            pid = app.processIdentifier
+            launched = date
+        }
+    }
+    let file = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+        .appendingPathComponent("hidden-apps.json")
+    var saved = (try? JSONDecoder().decode([HiddenApp].self, from: Data(contentsOf:file))) ?? []
+    do {
+        if mode == "hideApps" {
+            let visible = NSWorkspace.shared.runningApplications.filter {
+                $0.activationPolicy == .regular && !$0.isHidden && !$0.isTerminated
+            }
+            saved = saved.filter { NSRunningApplication(processIdentifier:$0.pid).flatMap(HiddenApp.init) == $0 }
+            for app in visible {
+                if let identity = HiddenApp(app), !saved.contains(identity) { saved.append(identity) }
+            }
+            try JSONEncoder().encode(saved).write(to:file, options:.atomic)
+            let hidden = visible.reduce(0) { count, app in count + (app.hide() ? 1 : 0) }
+            if !visible.isEmpty && hidden == 0 {
+                reply(["ok":false,"error":"Mac에서 앱 창을 숨기지 못했습니다."])
+            }
+        } else {
+            let remaining = saved.filter { identity in
+                guard let app = NSRunningApplication(processIdentifier:identity.pid),
+                      HiddenApp(app) == identity, app.isHidden else { return false }
+                return !app.unhide()
+            }
+            try JSONEncoder().encode(remaining).write(to:file, options:.atomic)
+            if !remaining.isEmpty {
+                reply(["ok":false,"error":"일부 앱 창을 복원하지 못했습니다. 다시 시도하세요."])
+            }
+        }
+        reply(["ok":true])
+    } catch {
+        reply(["ok":false,"error":"숨긴 앱 상태를 저장하지 못했습니다."])
+    }
+}
+
 if mode == "openWebsite" {
     guard target.utf8.count <= 2048, target.hasPrefix("https://"),
           !target.dropFirst(8).prefix(while: { !"?#".contains($0) }).contains("://"),

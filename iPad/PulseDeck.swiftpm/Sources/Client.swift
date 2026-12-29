@@ -20,6 +20,18 @@ struct MacProcess: Decodable, Identifiable {
 }
 
 struct DeckState: Decodable {
+    struct Network: Decodable { let download, upload: Double }
+    struct NetworkAdapters: Decodable {
+        struct Adapter: Decodable, Identifiable {
+            let id: String
+            let name: String?
+            let rates: Network?
+            var label: String { name.map { "\($0) (\(id))" } ?? id }
+        }
+        let automatic: String?
+        let sample: UInt64
+        let adapters: [Adapter]
+    }
     struct Plugin: Decodable, Identifiable {
         let id: String
         let title: String?
@@ -44,6 +56,8 @@ struct DeckState: Decodable {
     let plugins: [Plugin]?
     let usage: [Usage]?
     let quota: [String: Quota]?
+    let network: Network?
+    let networkAdapters: NetworkAdapters?
 }
 
 struct Pairing: Codable {
@@ -298,6 +312,19 @@ struct Host: Identifiable {
     @Published private(set) var selected = ""
     @Published private(set) var state: DeckState?
     @Published private(set) var online = false
+    @Published private(set) var latency: Double?
+    @Published private(set) var networkHistory: [NetworkSample] = []
+    @Published private var adapterPreferences = UserDefaults.standard.dictionary(forKey:"deck.networkAdapters") as? [String:String] ?? [:]
+    var selectedAdapter: String? { adapterPreferences[selected] }
+    var activeAdapter: String? { selectedAdapter ?? state?.networkAdapters?.automatic }
+    var networkRates: DeckState.Network? {
+        guard let network = state?.networkAdapters else { return state?.network }
+        return network.adapters.first { $0.id == activeAdapter }?.rates
+    }
+    struct NetworkSample: Identifiable {
+        let id: Date
+        let rates: DeckState.Network
+    }
     @Published private(set) var status = "Mac을 연결하세요"
     @Published private(set) var apps: [InstalledApp]?
     @Published var processes: [MacProcess]?
@@ -307,6 +334,9 @@ struct Host: Identifiable {
     private var tunnel: USBTunnel?
     private var timer: Task<Void, Never>?
     private var pending = Data()
+    private var ping: (id: UInt64, time: TimeInterval)?
+    private var pingID: UInt64 = 0
+    private var previousNetworkSample: UInt64?
     private let keyError = "키체인에 접근할 수 없습니다. 잠금을 해제한 뒤 다시 시도하세요."
 
     init() { if let list = Credential.read() { refresh(list) } }
@@ -348,6 +378,13 @@ struct Host: Identifiable {
         connect()
     }
 
+    func selectAdapter(_ id: String?) {
+        adapterPreferences[selected] = id
+        UserDefaults.standard.set(adapterPreferences,forKey:"deck.networkAdapters")
+        networkHistory = []
+        previousNetworkSample = nil
+    }
+
     func stop() {
         timer?.cancel()
         timer = nil
@@ -357,6 +394,10 @@ struct Host: Identifiable {
         tunnel = nil
         pending = Data()
         online = false
+        latency = nil
+        ping = nil
+        networkHistory = []
+        previousNetworkSample = nil
         apps = nil; processes = nil; stopped = nil
         state = nil
         status = "Mac을 연결하세요"
@@ -441,7 +482,7 @@ struct Host: Identifiable {
         }
     }
 
-    private struct Ack: Decodable { let ok: Bool; let error, stopped: String?; let processes: [MacProcess]?; let apps: [InstalledApp]? }
+    private struct Ack: Decodable { let ok: Bool; let error, stopped, controlStatus: String?; let pong: UInt64?; let processes: [MacProcess]?; let apps: [InstalledApp]? }
     private func consume(_ data: Data) -> Bool {
         let limit = 8 * 1024 * 1024
         let start = pending.endIndex
@@ -458,19 +499,34 @@ struct Host: Identifiable {
                     timer?.cancel()
                     timer = Task { [weak self] in
                         while !Task.isCancelled {
-                            try? await Task.sleep(nanoseconds: 15_000_000_000)
                             guard !Task.isCancelled, let self else { return }
-                            self.send("ping")
+                            self.probeConnection()
+                            try? await Task.sleep(for: .seconds(5))
                         }
                     }
                 }
+                let oldAdapter = activeAdapter
                 state = snapshot
+                if oldAdapter != activeAdapter { networkHistory = [] }
+                let now = Date()
+                if let sample = snapshot.networkAdapters?.sample, sample != previousNetworkSample {
+                    previousNetworkSample = sample
+                    if let rates = networkRates {
+                        networkHistory.removeAll { now.timeIntervalSince($0.id) > 60 }
+                        networkHistory.append(NetworkSample(id: now, rates: rates))
+                    }
+                }
                 online = true
                 status = "연결됨"
             } else if online, let ack = try? decoder.decode(Ack.self, from: frame) {
+                if let ping, ack.pong == ping.id {
+                    latency = (ProcessInfo.processInfo.systemUptime - ping.time) * 1000
+                    self.ping = nil
+                }
                 if let apps = ack.apps { self.apps = apps }
                 if let list = ack.processes { processes = list }
                 if let token = ack.stopped { stopped = token }
+                if let result = ack.controlStatus { actionError = result }
                 if !ack.ok { actionError = ack.error ?? "실행 실패" }
             } else { return false }
             cursor = newline + 1
@@ -478,6 +534,14 @@ struct Host: Identifiable {
         }
         if cursor > start { pending = Data(pending[cursor...]) }
         return pending.count <= limit
+    }
+
+    private func probeConnection() {
+        guard let connection, online else { return }
+        if ping != nil { latency = nil }
+        pingID &+= 1
+        ping = (pingID, ProcessInfo.processInfo.systemUptime)
+        write(["action": "ping", "id": pingID], to: connection)
     }
 
     func send(_ action: String, id: String? = nil, down: Bool? = nil, value: Int? = nil) {

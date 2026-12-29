@@ -10,10 +10,10 @@ let package = Package(
             name: "PulseDeck", targets: ["AppModule"],
             bundleIdentifier: "local.pulsedeck.tablet", teamIdentifier: nil,
             displayVersion: "2.0", bundleVersion: "2",
-            appIcon: .placeholder(icon: .gear), accentColor: .presetColor(.teal),
+            appIcon: .asset("AppIcon"), accentColor: .presetColor(.teal),
             supportedDeviceFamilies: [.pad],
             supportedInterfaceOrientations: [.portrait, .portraitUpsideDown, .landscapeLeft, .landscapeRight],
             additionalInfoPlistContentFilePath: "Info.plist")
     ],
-    targets: [.executableTarget(name: "AppModule", path: "Sources")]
+    targets: [.executableTarget(name: "AppModule", path: "Sources", resources: [.process("Assets.xcassets")])]
 )
