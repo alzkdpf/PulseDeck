@@ -2,13 +2,15 @@
 
 ## Mac 앱과 QR 등록
 
-[GitHub Releases의 Mac 앱 DMG](https://github.com/alzkdpf/PulseDeck/releases/tag/v0.3.0-mac.1)를 내려받고 **PulseDeck.app**을 **Applications** 폴더로 옮긴 뒤 실행합니다. 이 빌드는 Apple Silicon 및 macOS 14 이상용이며 서버와 Python 런타임을 포함합니다. 개발용 DMG는 Developer ID 공증을 거치지 않았습니다. macOS가 실행을 차단하면 파일 출처를 확인한 뒤 시스템 설정에서 해당 앱의 실행을 승인하세요.
+[GitHub Releases의 Mac 앱 DMG](https://github.com/alzkdpf/PulseDeck/releases/tag/v0.3.0-mac.2)를 내려받고 **PulseDeck.app**을 **Applications** 폴더로 옮긴 뒤 실행합니다. 이 빌드는 Apple Silicon 및 macOS 14 이상용이며 서버와 Python 런타임을 포함합니다. 개발용 DMG는 Developer ID 공증을 거치지 않았습니다. macOS가 실행을 차단하면 파일 출처를 확인한 뒤 시스템 설정에서 해당 앱의 실행을 승인하세요.
 
 1. Mac 앱에서 **서버 시작**을 누릅니다. 단축키 권한 안내가 열리면 창의 `osascript` 항목을 **기기 제어 및 데이터 접근** 목록으로 끌어다 놓고 스위치를 켭니다. 목록에서 드롭을 받을 수 없으면 **경로 복사**를 누르고 목록의 **+ → ⌘⇧G**에서 붙여넣습니다.
 2. **등록 QR 만들기**를 누릅니다. USB는 iPad를 케이블로 연결하고, LAN을 선택한 경우에는 두 기기를 같은 사설 네트워크에 연결합니다.
 3. 최신 iPad PulseDeck의 **Mac 연결 관리 → Mac 등록 QR 스캔**에서 QR을 읽고, Mac 앱에 표시된 암호를 입력합니다. QR에는 암호화된 등록 데이터가 들어가며 암호는 Mac 화면에 별도로 표시합니다. 기존 연결 파일과 이미 등록한 Mac도 계속 사용할 수 있습니다.
 
-AI 모니터에서 세션을 선택하면 상세가 오른쪽 패널에 열립니다. 상세의 세션 상태와 사용량은 서버 갱신 주기에 따라 업데이트됩니다. 지원되는 CLI 로그에서 확인한 스킬과 MCP 도구 호출 이름을 표시합니다.
+Mac 앱 메뉴 **PulseDeck → 업데이트 확인…**에서 즉시 확인할 수 있습니다. **설정**에서는 자동 확인과 자동 설치를 선택할 수 있습니다. 앱은 Sparkle을 사용해 서명된 업데이트 목록과 다운로드를 검증합니다. iPad 앱 업데이트는 Mac 앱과 별도로 진행합니다.
+
+AI 모니터에서 세션을 선택하면 상세가 오른쪽 패널에 열립니다. 상세의 세션 상태와 사용량은 서버 갱신 주기에 따라 업데이트됩니다. 지원되는 CLI 로그에서 확인한 스킬과 MCP 도구 호출 이름을 표시합니다. 대화 본문과 도구 입출력은 상세 화면에 제공되지 않습니다.
 
 ## 새 Mac에 서버 설치하기
 

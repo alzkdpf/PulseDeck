@@ -1,5 +1,6 @@
 import AppKit
 import CoreImage.CIFilterBuiltins
+import Sparkle
 import SwiftUI
 
 private let service = "local.pulsedeck.ipad"
@@ -31,9 +32,43 @@ private func run(_ program: URL, _ arguments: [String], environment: [String: St
 
 @main
 struct PulseDeckMac: App {
+    private let updates = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+
     var body: some Scene {
         WindowGroup("PulseDeck") { MacHome().frame(minWidth: 480, minHeight: 520) }
             .defaultSize(width: 540, height: 660)
+            .commands {
+                CommandGroup(after: .appInfo) { UpdateMenu(updater: updates.updater) }
+            }
+        Settings { UpdateSettings(updater: updates.updater) }
+    }
+}
+
+private struct UpdateMenu: View {
+    let updater: SPUUpdater
+    @State private var available = false
+
+    var body: some View {
+        Button("업데이트 확인…", action: updater.checkForUpdates)
+            .disabled(!available)
+            .onReceive(updater.publisher(for: \.canCheckForUpdates)) { available = $0 }
+    }
+}
+
+private struct UpdateSettings: View {
+    let updater: SPUUpdater
+    @State private var check = true
+    @State private var install = false
+
+    var body: some View {
+        Form {
+            Toggle("업데이트 자동 확인", isOn: Binding(get: { check }, set: { updater.automaticallyChecksForUpdates = $0 }))
+            Toggle("업데이트 자동 설치", isOn: Binding(get: { install }, set: { updater.automaticallyDownloadsUpdates = $0 }))
+                .disabled(!check)
+        }
+        .padding(24).frame(width: 340)
+        .onReceive(updater.publisher(for: \.automaticallyChecksForUpdates)) { check = $0 }
+        .onReceive(updater.publisher(for: \.automaticallyDownloadsUpdates)) { install = $0 }
     }
 }
 
@@ -48,6 +83,8 @@ private struct MacHome: View {
     @State private var password = ""
     private let home = FileManager.default.homeDirectoryForCurrentUser
     private let bundle = Bundle.main.resourceURL!.appending(path: "server")
+    private let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+    @AppStorage("server.lastStartedBuild") private var lastStartedBuild = ""
 
     private var python: URL { bundle.appending(path: "python/bin/python3.12") }
     private var environment: [String: String] {
@@ -102,6 +139,7 @@ private struct MacHome: View {
         }
         .task {
             online = await Task.detached { serverRunning() }.value
+            if online && !lastStartedBuild.isEmpty && lastStartedBuild != build { start() }
         }
     }
 
@@ -121,6 +159,7 @@ private struct MacHome: View {
                 return CommandResult(ok: true, text: server.text + status)
             }.value
             online = result.ok
+            if result.ok { lastStartedBuild = build }
             message = result.text
             busy = false
         }
