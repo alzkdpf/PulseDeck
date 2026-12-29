@@ -4,15 +4,15 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
   <channel>
     <title>PulseDeck for Mac</title>
     <item>
-      <title>PulseDeck Mac App 0.3.0 Preview 3</title>
-      <pubDate>Tue, 29 Dec 2026 07:36:02 +0000</pubDate>
-      <sparkle:version>3</sparkle:version>
+      <title>PulseDeck Mac App 0.3.0 Preview 4</title>
+      <pubDate>Tue, 29 Dec 2026 07:48:32 +0000</pubDate>
+      <sparkle:version>4</sparkle:version>
       <sparkle:shortVersionString>0.3.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/alzkdpf/PulseDeck/releases/download/v0.3.0-mac.3/PulseDeck-macOS-arm64.dmg" length="34656520" type="application/octet-stream" sparkle:edSignature="pNULYSJI5JTCrQXUhvnnmKXMsbYtxulsuvMQ/eGSvSJjteRJKEiJCRMUswrpC80phS7aCTuKd03LTt1uOsw9BQ=="></enclosure>
+      <enclosure url="https://github.com/alzkdpf/PulseDeck/releases/download/v0.3.0-mac.4/PulseDeck-macOS-arm64.dmg" length="34656123" type="application/octet-stream" sparkle:edSignature="DM0HEL63DWOFCNb4pbiT2sShLstzsfHYPigfKWxYTqHPQbmnP6IGZMOiYxowrUkW0w7CPImBISfwfgu8sd3wCw=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: ZWlEvAv+/AVK1bLlalWd4nPEIR4pcRGbYpNyYwH85vgmLVGsvKeBZ0APu4dLl7D8X6X1pFGT2VXtKA4gdftNAg==
+edSignature: xl5ldx+3aUovpfb3fduEQ6fxJqxBXyTl2Sf/FLIg7aRjsWDcZ/Vcr0N4V05H2zBk4q3acxSziKU+QTWijpTpDQ==
 length: 1057
 -->

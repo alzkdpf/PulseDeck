@@ -180,11 +180,31 @@ private struct MacHome: View {
     }
 
     private func openGuide() {
-        let launcher = Process()
-        launcher.executableURL = bundle.appending(path: "tools/Launcher")
-        launcher.arguments = ["permissions"]
-        do { try launcher.run() }
-        catch { message = error.localizedDescription }
+        busy = true
+        message = "Mac 제어 권한 확인 중…"
+        let file = home.appending(path: "Library/Application Support/PulseDeck/runtime/permission-status.json")
+        Task {
+            message = await Task.detached {
+                func status() -> PermissionStatus? {
+                    guard let data = try? Data(contentsOf: file) else { return nil }
+                    return try? JSONDecoder().decode(PermissionStatus.self, from: data)
+                }
+                guard let pid = serverPID(), let before = status(), before.pid == pid else {
+                    return "이 앱에서 서버를 시작하거나 다시 시작한 뒤 권한을 확인하세요."
+                }
+                guard kill(pid, SIGUSR1) == 0 else {
+                    return "실행 중인 Mac 서버에 권한 확인을 요청하지 못했습니다."
+                }
+                for _ in 0..<60 {
+                    try? await Task.sleep(for: .milliseconds(200))
+                    if let result = status(), result.pid == pid, result.sequence > before.sequence {
+                        return result.message
+                    }
+                }
+                return "Mac 서버에서 권한 확인 응답을 받지 못했습니다."
+            }.value
+            busy = false
+        }
     }
 
     private func issue() {
@@ -240,7 +260,22 @@ private struct MacHome: View {
     }
 }
 
-private func serverRunning() -> Bool {
-    let result = run(URL(fileURLWithPath: "/bin/launchctl"), ["list", service])
-    return result.ok && result.text.contains("\"PID\"")
+private struct PermissionStatus: Decodable {
+    let pid: pid_t
+    let sequence: UInt64
+    let message: String
 }
+
+private func serverPID() -> pid_t? {
+    let result = run(URL(fileURLWithPath: "/bin/launchctl"), ["list", service])
+    guard result.ok else { return nil }
+    for line in result.text.split(separator: "\n") where line.contains("\"PID\"") {
+        guard let raw = line.split(separator: "=", maxSplits: 1).last,
+              let pid = pid_t(raw.trimmingCharacters(in: CharacterSet(charactersIn: " ;\t"))),
+              pid > 0 else { return nil }
+        return pid
+    }
+    return nil
+}
+
+private func serverRunning() -> Bool { serverPID() != nil }

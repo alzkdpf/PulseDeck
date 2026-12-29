@@ -48,7 +48,7 @@ fn shortcut_permission_help(error: &str) -> Option<(&'static str, &'static str)>
     if error.contains("(-1743)") {
         Some(("Privacy_Automation",
             "Mac의 개인정보 보호 및 보안 → 자동화에서 System Events 제어를 허용하세요."))
-    } else if ["(-1719)", "(-25211)", "(-10004)", "(1002)", "assistive access", "보조 접근", "보조접근"]
+    } else if ["(-25211)", "assistive access", "보조 접근", "보조접근", "보조 액세스"]
         .iter()
         .any(|code| error.contains(code))
     {
@@ -57,6 +57,14 @@ fn shortcut_permission_help(error: &str) -> Option<(&'static str, &'static str)>
     } else {
         None
     }
+}
+
+#[cfg(test)]
+#[test]
+fn opens_permission_help_only_for_recognized_denials() {
+    assert!(shortcut_permission_help("System Events got an error: (-10004)").is_none());
+    assert_eq!(shortcut_permission_help("Not authorized to send Apple events (-1743)").unwrap().0, "Privacy_Automation");
+    assert_eq!(shortcut_permission_help("osascript is not allowed assistive access (-1719)").unwrap().0, "Privacy_Accessibility");
 }
 
 async fn show_shortcut_permission_help(error: &str) -> String {
@@ -87,13 +95,37 @@ async fn show_shortcut_permission_help(error: &str) -> String {
     format!("{message}\n{error}")
 }
 
-async fn check_shortcut_permissions() {
-    let message = match shortcut_probe(Duration::from_secs(45)).await {
-        Ok(output) if output.status.success() => "System Events 창 조회 권한을 확인했습니다.".into(),
+async fn check_shortcut_permissions() -> String {
+    match shortcut_probe(Duration::from_secs(10)).await {
+        Ok(output) if output.status.success() => "Mac 제어 권한이 이미 설정되어 있습니다.".into(),
         Ok(output) => show_shortcut_permission_help(String::from_utf8_lossy(&output.stderr).trim()).await,
         Err(error) => error,
+    }
+}
+
+fn listen_for_permission_checks() -> io::Result<()> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut requests = signal(SignalKind::user_defined1())?;
+    let status = std::env::current_exe()?.with_file_name("permission-status.json");
+    let pending = status.with_extension("new");
+    let write_status = move |sequence, message: &str| -> io::Result<()> {
+        let payload = json!({"pid":std::process::id(),"sequence":sequence,"message":message});
+        std::fs::write(&pending, payload.to_string())?;
+        std::fs::rename(&pending, &status)
     };
-    eprintln!("mac-control: startup: {message}");
+    write_status(0_u64, "")?;
+    tokio::spawn(async move {
+        let mut sequence = 0_u64;
+        while requests.recv().await.is_some() {
+            let message = check_shortcut_permissions().await;
+            eprintln!("mac-control: permission guide: {message}");
+            sequence += 1;
+            if let Err(error) = write_status(sequence, &message) {
+                eprintln!("mac-control: could not write permission status: {error}");
+            }
+        }
+    });
+    Ok(())
 }
 
 fn sound() -> Option<u64> {
@@ -265,11 +297,7 @@ async fn action(app: App, device: Device, data: Value) -> Value {
         return json!({"ok":false});
     }
     if data["action"] == "checkMacControls" && device.allowed() {
-        let message = match shortcut_probe(Duration::from_secs(10)).await {
-            Ok(output) if output.status.success() => "System Events에 연결하고 활성 앱의 창을 읽었습니다. 앱 전환과 단축키 입력 결과는 Mac의 server.log에서 확인하세요.".into(),
-            Ok(output) => show_shortcut_permission_help(String::from_utf8_lossy(&output.stderr).trim()).await,
-            Err(error) => error,
-        };
+        let message = check_shortcut_permissions().await;
         eprintln!("mac-control: checkMacControls: {message}");
         return json!({"ok":true,"controlStatus":message,"controlRequest":data["id"].as_str()});
     }
@@ -545,7 +573,9 @@ async fn main() -> io::Result<()> {
     };
     if !test_mode {
         if std::env::args().any(|arg| arg == "--check-shortcut-permissions") {
-            tokio::spawn(check_shortcut_permissions());
+            if let Err(error) = listen_for_permission_checks() {
+                eprintln!("mac-control: could not enable permission requests: {error}");
+            }
         }
         refresh(app.clone(), "usage", 30, usage::collect);
         refresh(app.clone(), "quota", 180, quota::collect);

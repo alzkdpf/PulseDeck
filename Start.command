@@ -24,6 +24,7 @@ if ! launchctl list "$label" >/dev/null 2>&1; then
   for plugin in Plugins/*(N); do
     cp -R "$plugin" "$dest/Plugins/"
   done
+  rm -f "$dest/permission-status.json" "$dest/permission-status.new"
   : > "$dest/server.log"
   if [[ -n "${PULSE_PYTHON:-}" ]]; then
     launchctl submit -l "$label" -e "$dest/server.log" -- /usr/bin/env "PULSE_PYTHON=$PULSE_PYTHON" "$dest/pulsedeck" --check-shortcut-permissions
