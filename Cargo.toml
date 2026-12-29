@@ -15,3 +15,4 @@ tokio-rustls = { version="0.26", default-features=false, features=["ring"] }
 sha2 = "0.10"
 tokio-util = { version="0.7", features=["codec"] }
 futures-util = { version="0.3", features=["sink"] }
+plist = "1.11.0"

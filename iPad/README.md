@@ -1,6 +1,6 @@
 # PulseDeck iPad
 
-iPadOS 17 이상에서 실행하는 SwiftUI 앱입니다. Mac과 iPad를 같은 사설 Wi-Fi에 연결하고 Mac에서 `Start.command`를 실행하세요.
+iPadOS 17 이상에서 실행하는 SwiftUI 앱입니다. Mac에서 `Start.command`를 실행한 뒤 사설 Wi-Fi 또는 USB 케이블로 연결하세요.
 
 ## Mac에서 실기기 테스트
 
@@ -22,6 +22,13 @@ iPadOS 17 이상에서 실행하는 SwiftUI 앱입니다. Mac과 iPad를 같은 
 2. Finder에서 선택된 `.pulsedeck` 파일을 AirDrop으로 본인 iPad에 보내고 파일 앱의 ‘나의 iPad’에 저장합니다. 터미널에 표시된 암호는 별도로 확인하세요. 파일과 암호를 함께 공유하지 마세요.
 3. 앱에서 **Mac 연결 관리 → 연결 파일 선택**을 누릅니다. 본인 Mac에서 보낸 파일인지 확인하고 암호를 입력한 뒤 **이 iPad에 등록하고 연결**을 누릅니다. 로컬 네트워크 접근을 허용하세요.
 4. **연결됨** 표시와 Mac 이름을 확인하세요. 연결 후 Mac과 iPad의 전송용 파일 및 최근 삭제된 항목을 지워두세요. 등록 창도 닫으세요.
+
+## Wi-Fi 없이 등록하기
+
+1. Mac과 잠금 해제한 iPad를 USB로 연결하고 기기에서 신뢰를 확인합니다. iPad에 최신 PulseDeck 앱을 설치하고 Mac에서 최신 서버를 실행합니다.
+2. Mac의 `Register.command`에서 iPad 이름을 입력하고 주소에 `usb`를 입력합니다. 기존 사설 IPv4 등록이 있다면 그 파일과 인증서를 그대로 사용하고, iPad에서 **USB 케이블로 연결**을 켤 수 있습니다.
+3. Mac의 Finder에서 **iPad → 파일 → PulseDeck**으로 새 `.pulsedeck` 파일을 드래그합니다. iPad PulseDeck에서 **Mac 연결 관리 → 연결 파일 선택**을 누르고 파일 앱의 **나의 iPad → PulseDeck**에서 파일을 선택합니다.
+4. Mac에 표시된 암호로 등록한 뒤 **연결됨**을 확인하고 양쪽의 전송용 파일을 삭제합니다. USB로 제어하는 동안 PulseDeck을 앞에 열어 두세요.
 
 ## 사용과 관리
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise PulseDeck enrollment, mutual TLS, and live revocation on loopback."""
+"""Exercise PulseDeck enrollment, mutual TLS, and live revocation over TCP or simulated usbmuxd."""
 
 import argparse
 import base64
@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 import os
+import plistlib
 from pathlib import Path
 import re
 import secrets
@@ -15,6 +16,7 @@ import shutil
 import socket
 import ssl
 import subprocess
+import struct
 import sys
 import tempfile
 import time
@@ -57,10 +59,11 @@ class Device:
     binding: str
 
 
-def issue(name, tls_dir, scratch, cli, openssl):
+def issue(name, tls_dir, scratch, cli, openssl, usb=False):
     export_dir = tls_dir / "exports"
     before = set(export_dir.glob("*.pulsedeck"))
-    output = cli("issue", name, "--host", EXPORT_HOST)
+    target = ("--usb",) if usb else ("--host", EXPORT_HOST)
+    output = cli("issue", name, *target)
     created = set(export_dir.glob("*.pulsedeck")) - before
     require(len(created) == 1, "issue did not create one enrollment file")
     export = created.pop()
@@ -71,7 +74,7 @@ def issue(name, tls_dir, scratch, cli, openssl):
     require(password not in data, "enrollment file includes its password")
     enrollment = json.loads(data)
     require(enrollment.get("version") == 1, "unexpected enrollment version")
-    require(enrollment.get("host") == EXPORT_HOST, "enrollment host differs from --host")
+    require(enrollment.get("host") == ("usb" if usb else EXPORT_HOST), "incorrect enrollment host")
     require(enrollment.get("port") == ADDRESS[1], "incorrect enrollment port")
     server_name = enrollment.get("name")
     require(isinstance(server_name, str) and server_name.strip(), "missing enrollment server name")
@@ -91,7 +94,8 @@ def issue(name, tls_dir, scratch, cli, openssl):
 
 
 def tls_context(tls_dir, device=None):
-    context = ssl.create_default_context(cafile=str(tls_dir / "ca.pem"))
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(cafile=str(tls_dir / "ca.pem"))
     # Enrollment pins the leaf independently of the network address used to connect.
     context.check_hostname = False
     if device is not None:
@@ -118,9 +122,42 @@ def ping(sock, stream):
     require(isinstance(reply, dict) and reply.get("ok") is True, "ping was not acknowledged")
 
 
+def tcp_connection():
+    return socket.create_connection(ADDRESS, timeout=TIMEOUT)
+
+
 @contextmanager
-def authorized(context, device):
-    with socket.create_connection(ADDRESS, timeout=TIMEOUT) as connection:
+def usb_connection(listener):
+    """Simulate a network device and a USB device listening on the iPad port."""
+    def reply(conn, value):
+        data = plistlib.dumps(value)
+        conn.sendall(struct.pack("<4I", 16 + len(data), 1, 8, 1) + data)
+
+    while True:
+        connection, _ = listener.accept()
+        with connection:
+            connection.settimeout(TIMEOUT)
+            with connection.makefile("rb") as stream:
+                size, version, kind, tag = struct.unpack("<4I", stream.read(16))
+                require((version, kind, tag) == (1, 8, 1), "incorrect usbmuxd header")
+                request = plistlib.loads(stream.read(size - 16))
+            if request["MessageType"] == "ListDevices":
+                reply(connection, {"DeviceList": [
+                    {"DeviceID": 4, "Properties": {"ConnectionType": "Network"}},
+                    {"DeviceID": 7, "Properties": {"ConnectionType": "USB"}},
+                ]})
+            else:
+                require(request["MessageType"] == "Connect", "unexpected usbmuxd request")
+                require(request["DeviceID"] == 7, "PulseDeck dialed a non-USB device")
+                require(request["PortNumber"] == socket.htons(8745), "incorrect iPad port")
+                reply(connection, {"MessageType": "Result", "Number": 0})
+                yield connection
+                return
+
+
+@contextmanager
+def authorized(context, device, connect=tcp_connection):
+    with connect() as connection:
         with context.wrap_socket(connection, server_hostname=ADDRESS[0]) as sock:
             actual_pin = hashlib.sha256(sock.getpeercert(binary_form=True)).hexdigest()
             require(actual_pin == device.pin, "enrollment pin differs from the TLS server leaf")
@@ -133,8 +170,8 @@ def authorized(context, device):
                 yield sock, stream
 
 
-def rejected(context, binding, label):
-    with socket.create_connection(ADDRESS, timeout=TIMEOUT) as connection:
+def rejected(context, binding, label, connect=tcp_connection):
+    with connect() as connection:
         try:
             with context.wrap_socket(connection, server_hostname=ADDRESS[0]) as sock:
                 send_json(sock, {"binding": binding})
@@ -185,7 +222,7 @@ def wait_for_server(process):
     raise TestFailure("PulseDeck did not listen on loopback port 8744")
 
 
-def integration_test(binary, scratch):
+def integration_test(binary, scratch, usb=False):
     tls_dir = scratch / "tls"
     env = {**os.environ, "PULSE_TLS_DIR": str(tls_dir), "PULSE_TEST": "1"}
     openssl_cmd = env.get("PULSE_OPENSSL") or next(
@@ -207,7 +244,7 @@ def integration_test(binary, scratch):
     require(openssl("version").startswith(b"OpenSSL 3."), "this test requires OpenSSL 3")
     require(binary.is_file() and os.access(binary, os.X_OK), "PulseDeck server binary is not executable")
     cli("init")
-    first = issue("Test-First", tls_dir, scratch, cli, openssl)
+    first = issue("Test-First", tls_dir, scratch, cli, openssl, usb=usb)
     second = issue("Test-Second", tls_dir, scratch, cli, openssl)
     registry = tls_dir / "registry.json"
     registered = registry.read_bytes()
@@ -228,16 +265,33 @@ def integration_test(binary, scratch):
     stranger_context = tls_context(tls_dir, unregistered)
     anonymous_context = tls_context(tls_dir)
 
+    if usb:
+        mux_path = scratch / "mux"
+        env["PULSE_TEST_USB_SOCKET"] = str(mux_path)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as mux:
+            mux.bind(str(mux_path))
+            mux.listen()
+            mux.settimeout(TIMEOUT)
+            with running_server(binary, scratch, env):
+                def connect():
+                    return usb_connection(mux)
+
+                with authorized(first_context, first, connect) as (sock, stream):
+                    cli("revoke", first.device_id)
+                    check_revoked_live(sock, stream)
+                rejected(first_context, first.binding, "revoked USB device", connect)
+                with authorized(second_context, second, connect):
+                    pass
+        print("PASS: USB-only dial, TLS state and ping, live revocation, and reconnect")
+        return
+
     try:
         with socket.create_connection(ADDRESS, timeout=0.2):
             raise TestFailure("loopback port 8744 is occupied; stop that listener before testing")
     except ConnectionRefusedError:
         pass
 
-    process = subprocess.Popen(
-        [str(binary)], cwd=scratch, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-    )
-    try:
+    with running_server(binary, scratch, env) as process:
         wait_for_server(process)
         with authorized(first_context, first):
             pass
@@ -259,6 +313,15 @@ def integration_test(binary, scratch):
             pass
         print("PASS: revocation closed the active session within two seconds and denied reconnect")
         print("PASS: the second device stayed connected and could reconnect")
+
+
+@contextmanager
+def running_server(binary, scratch, env):
+    process = subprocess.Popen(
+        [str(binary)], cwd=scratch, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    try:
+        yield process
     finally:
         if process.poll() is None:
             process.terminate()
@@ -272,10 +335,11 @@ def integration_test(binary, scratch):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--server", type=Path, default=ROOT / "pulsedeck", help="built PulseDeck binary")
+    parser.add_argument("--usb", action="store_true", help="exercise USB-only mode with simulated usbmuxd")
     args = parser.parse_args()
     try:
         with tempfile.TemporaryDirectory(prefix="pulsedeck-mtls-") as directory:
-            integration_test(args.server.resolve(), Path(directory))
+            integration_test(args.server.resolve(), Path(directory), usb=args.usb)
     except TestFailure as error:
         print(f"FAIL: {error}", file=sys.stderr)
         return 1

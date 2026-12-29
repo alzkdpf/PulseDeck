@@ -94,7 +94,7 @@ struct Deck: View {
                     if !narrow { Text("Pulse Deck").font(.system(size:30,weight:.heavy,design:.rounded)) }
                     Spacer()
                     Menu {
-                        ForEach(client.hosts) { host in Button(host.name + " · " + host.ip) { client.select(host.id) } }
+                        ForEach(client.hosts) { host in Button(host.name + " · " + (host.ip == Pairing.usbHost ? "USB" : host.ip)) { client.select(host.id) } }
                         Button("Mac 연결 관리", systemImage:"lock.laptopcomputer") { pairing = true }
                     } label: {
                         HStack {

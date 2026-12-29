@@ -3,6 +3,7 @@ mod plugins;
 mod quota;
 mod transport;
 mod usage;
+mod usb;
 use serde_json::{Value, json};
 use std::{
     io,
@@ -260,12 +261,26 @@ async fn main() -> io::Result<()> {
     let test_mode = std::env::var("PULSE_TEST").as_deref() == Ok("1");
     let root = transport::directory()?;
     let acceptor = transport::acceptor(&root)?;
-    let ip = if test_mode {
-        Ipv4Addr::LOCALHOST
+    let usb_test_socket = if test_mode {
+        std::env::var_os("PULSE_TEST_USB_SOCKET")
     } else {
-        address().ok_or_else(|| io::Error::other("사설 네트워크 연결을 확인하세요."))?
+        None
     };
-    let listener = tokio::net::TcpListener::bind((ip, 8744)).await?;
+    let listener = if usb_test_socket.is_some() {
+        None
+    } else if test_mode {
+        Some(tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 8744)).await?)
+    } else if let Some(ip) = address() {
+        match tokio::net::TcpListener::bind((ip, 8744)).await {
+            Ok(listener) => Some(listener),
+            Err(error) => {
+                eprintln!("LAN {ip}:8744: {error}");
+                None
+            }
+        }
+    } else {
+        None
+    };
     let mac = if test_mode {
         "Test".into()
     } else {
@@ -289,6 +304,20 @@ async fn main() -> io::Result<()> {
         refresh(app.clone(), "quota", 180, quota::collect);
         metrics(app.clone());
     }
-    println!("Pulse Deck mTLS · {ip}:8744");
-    transport::serve(listener, acceptor, root, app).await
+    if let Some(path) = usb_test_socket {
+        return usb::serve(path.into(), acceptor, root, app).await;
+    }
+    if test_mode {
+        return transport::serve(listener.expect("test listener"), acceptor, root, app).await;
+    }
+    if let Some(listener) = listener {
+        let (lan_acceptor, lan_root, lan_app) = (acceptor.clone(), root.clone(), app.clone());
+        tokio::spawn(async move {
+            if let Err(error) = transport::serve(listener, lan_acceptor, lan_root, lan_app).await {
+                eprintln!("LAN: {error}");
+            }
+        });
+    }
+    eprintln!("PulseDeck ready");
+    usb::serve(usb::MUX_SOCKET.into(), acceptor, root, app).await
 }

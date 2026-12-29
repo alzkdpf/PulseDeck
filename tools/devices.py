@@ -88,9 +88,12 @@ def issue(args, registry):
     name = args.name.strip()
     if not name or len(name) > 100 or not name.isprintable():
         raise ValueError("기기 이름은 1~100자의 표시 가능한 문자로 입력하세요.")
-    host = ipaddress.IPv4Address(args.host)
-    if not any(host in ipaddress.IPv4Network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
-        raise ValueError("Mac의 사설 Wi-Fi IPv4 주소를 입력하세요.")
+    host = "usb"
+    if args.host is not None:
+        ip = ipaddress.IPv4Address(args.host)
+        if not any(ip in ipaddress.IPv4Network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
+            raise ValueError("Mac의 사설 IPv4 주소를 입력하세요.")
+        host = str(ip)
     device = secrets.token_hex(16)
     password = secrets.token_urlsafe(18)
     with tempfile.TemporaryDirectory(dir=ROOT) as temp:
@@ -105,7 +108,7 @@ def issue(args, registry):
     exports = ROOT / "exports"
     exports.mkdir(mode=0o700, exist_ok=True)
     export = exports / (device + ".pulsedeck")
-    write_json(export, dict(version=1, host=str(host), port=8744, name=socket.gethostname(),
+    write_json(export, dict(version=1, host=host, port=8744, name=socket.gethostname(),
                             id=device, serverPin=fingerprint(ROOT / "server.pem"),
                             identity=base64.b64encode(p12).decode()))
     try:
@@ -126,7 +129,9 @@ def main():
         sub.add_parser(cmd)
     p = sub.add_parser("issue")
     p.add_argument("name")
-    p.add_argument("--host", required=True)
+    connection = p.add_mutually_exclusive_group(required=True)
+    connection.add_argument("--host")
+    connection.add_argument("--usb", action="store_true")
     p.add_argument("--reveal", action="store_true")
     sub.add_parser("revoke").add_argument("id")
     args = parser.parse_args()

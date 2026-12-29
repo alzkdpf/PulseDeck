@@ -1,4 +1,4 @@
-//! The only LAN listener. TLS admission, local allowlist, then first-device binding.
+//! TLS admission, local allowlist, then first-device binding for LAN and USB.
 use crate::{App, controller};
 use futures_util::StreamExt;
 use serde_json::Value;
@@ -11,7 +11,12 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tokio::{net::TcpListener, sync::Semaphore, time::timeout};
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    net::TcpListener,
+    sync::Semaphore,
+    time::timeout,
+};
 use tokio_rustls::{
     TlsAcceptor,
     rustls::{
@@ -131,32 +136,41 @@ pub async fn serve(
         tokio::spawn(async move {
             let _slot = slot;
             let _ = socket.set_nodelay(true);
-            let Ok(Ok(tls)) = timeout(Duration::from_secs(5), acceptor.accept(socket)).await else {
-                return;
-            };
-            let Some(cert) = tls
-                .get_ref()
-                .1
-                .peer_certificates()
-                .and_then(|certs| certs.first())
-            else {
-                return;
-            };
-            let device = Device {
-                registry,
-                fingerprint: format!("{:x}", Sha256::digest(cert.as_ref())),
-            };
-            if !device.allowed() {
-                return;
-            }
-            let mut frames = Framed::new(tls, LinesCodec::new_with_max_length(4096));
-            let Ok(Some(Ok(first))) = timeout(Duration::from_secs(5), frames.next()).await else {
-                return;
-            };
-            if !device.allowed() || !device.bind(&first) {
-                return;
-            }
-            controller::session(frames, app, device).await;
+            authenticate(socket, acceptor, registry, app).await;
         });
     }
+}
+
+pub async fn authenticate<S: AsyncRead + AsyncWrite + Unpin>(
+    socket: S,
+    acceptor: TlsAcceptor,
+    registry: PathBuf,
+    app: App,
+) {
+    let Ok(Ok(tls)) = timeout(Duration::from_secs(5), acceptor.accept(socket)).await else {
+        return;
+    };
+    let Some(cert) = tls
+        .get_ref()
+        .1
+        .peer_certificates()
+        .and_then(|certs| certs.first())
+    else {
+        return;
+    };
+    let device = Device {
+        registry,
+        fingerprint: format!("{:x}", Sha256::digest(cert.as_ref())),
+    };
+    if !device.allowed() {
+        return;
+    }
+    let mut frames = Framed::new(tls, LinesCodec::new_with_max_length(4096));
+    let Ok(Some(Ok(first))) = timeout(Duration::from_secs(5), frames.next()).await else {
+        return;
+    };
+    if !device.allowed() || !device.bind(&first) {
+        return;
+    }
+    controller::session(frames, app, device).await;
 }

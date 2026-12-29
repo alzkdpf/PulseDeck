@@ -53,6 +53,8 @@ struct Pairing: Codable {
     let name, id, serverPin: String
     let identity: Data
 
+    static let usbHost = "usb"
+
     static func privateIP(_ ip: String) -> Bool {
         let parts = ip.components(separatedBy: ".")
         let octets = parts.compactMap { UInt8($0) }
@@ -65,7 +67,7 @@ struct Pairing: Codable {
         func hex(_ s: String, _ length: Int) -> Bool {
             s.utf8.count == length && s.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
         }
-        return version == 1 && port == 8744 && Self.privateIP(host) && !name.isEmpty
+        return version == 1 && port == 8744 && (host == Self.usbHost || Self.privateIP(host)) && !name.isEmpty
             && hex(id, 32) && hex(serverPin, 64) && !identity.isEmpty
     }
 
@@ -151,7 +153,7 @@ private struct Credential: Codable {
     }
 }
 
-private func makeConnection(ip: String, pin: String, identity: ClientCertificate) -> NWConnection {
+private func makeConnection(ip: String, port: NWEndpoint.Port = 8744, pin: String, identity: ClientCertificate) -> NWConnection {
     let tls = NWProtocolTLS.Options()
     let options = tls.securityProtocolOptions
     sec_protocol_options_set_min_tls_protocol_version(options, .TLSv13)
@@ -174,7 +176,111 @@ private func makeConnection(ip: String, pin: String, identity: ClientCertificate
     }, .global(qos: .userInitiated))
     let tcp = NWProtocolTCP.Options()
     tcp.noDelay = true
-    return NWConnection(host: NWEndpoint.Host(ip), port: 8744, using: NWParameters(tls: tls, tcp: tcp))
+    return NWConnection(host: NWEndpoint.Host(ip), port: port, using: NWParameters(tls: tls, tcp: tcp))
+}
+
+// usbmuxd opens TCP from the Mac side. Relay bytes so the iPad still
+// initiates TLS and can reuse its pinned server trust and client identity.
+@MainActor private final class USBTunnel {
+    static let loopback = "127.0.0.1"
+    private var usbListener: NWListener?
+    private var localListener: NWListener?
+    private var usb: NWConnection?
+    private var local: NWConnection?
+    var onPort: ((NWEndpoint.Port) -> Void)?
+    var onDisconnect: (() -> Void)?
+
+    private func listener(port: NWEndpoint.Port) throws -> NWListener {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: port)
+        return try NWListener(using: parameters)
+    }
+
+    func start() throws {
+        let listener = try listener(port: 8745)
+        usbListener = listener
+        listener.stateUpdateHandler = { [weak self] state in
+            DispatchQueue.main.async {
+                if case .failed = state { self?.onDisconnect?() }
+            }
+        }
+        listener.newConnectionHandler = { [weak self] socket in
+            DispatchQueue.main.async {
+                guard let self, self.usbListener != nil, self.usb == nil else {
+                    socket.cancel()
+                    return
+                }
+                self.usb = socket
+                socket.start(queue: .main)
+                do { try self.openLocalListener() }
+                catch { self.onDisconnect?() }
+            }
+        }
+        listener.start(queue: .main)
+    }
+
+    private func openLocalListener() throws {
+        let listener = try listener(port: .any)
+        localListener = listener
+        listener.stateUpdateHandler = { [weak self, weak listener] state in
+            DispatchQueue.main.async {
+                guard let self, let listener, self.localListener === listener else { return }
+                switch state {
+                case .ready:
+                    if let port = listener.port { self.onPort?(port) }
+                    else { self.onDisconnect?() }
+                case .failed: self.onDisconnect?()
+                default: break
+                }
+            }
+        }
+        listener.newConnectionHandler = { [weak self] socket in
+            DispatchQueue.main.async {
+                guard let self, let usb = self.usb, self.local == nil else {
+                    socket.cancel()
+                    return
+                }
+                self.local = socket
+                self.localListener?.cancel()
+                self.localListener = nil
+                socket.start(queue: .main)
+                self.forward(usb, to: socket)
+                self.forward(socket, to: usb)
+            }
+        }
+        listener.start(queue: .main)
+    }
+
+    private func forward(_ source: NWConnection, to destination: NWConnection) {
+        source.receive(minimumIncompleteLength: 1, maximumLength: 32768) {
+            [weak self] bytes, _, end, error in
+            DispatchQueue.main.async {
+                guard let self, self.usb != nil else { return }
+                if error != nil { self.onDisconnect?(); return }
+                destination.send(content: bytes, isComplete: end, completion: .contentProcessed {
+                    [weak self] error in
+                    DispatchQueue.main.async {
+                        guard let self, self.usb != nil else { return }
+                        if end || error != nil { self.onDisconnect?() }
+                        else { self.forward(source, to: destination) }
+                    }
+                })
+            }
+        }
+    }
+
+    func stop() {
+        onPort = nil
+        onDisconnect = nil
+        usbListener?.cancel()
+        localListener?.cancel()
+        usb?.cancel()
+        local?.cancel()
+        usbListener = nil
+        localListener = nil
+        usb = nil
+        local = nil
+    }
 }
 
 struct Host: Identifiable {
@@ -182,6 +288,12 @@ struct Host: Identifiable {
 }
 
 @MainActor final class Client: ObservableObject {
+    @Published var preferUSB = UserDefaults.standard.bool(forKey: "preferUSB") {
+        didSet {
+            UserDefaults.standard.set(preferUSB, forKey: "preferUSB")
+            connect()
+        }
+    }
     @Published private(set) var hosts = [Host]()
     @Published private(set) var selected = ""
     @Published private(set) var state: DeckState?
@@ -192,6 +304,7 @@ struct Host: Identifiable {
     @Published var stopped: String?
     @Published var actionError: String?
     private var connection: NWConnection?
+    private var tunnel: USBTunnel?
     private var timer: Task<Void, Never>?
     private var pending = Data()
     private let keyError = "키체인에 접근할 수 없습니다. 잠금을 해제한 뒤 다시 시도하세요."
@@ -240,6 +353,8 @@ struct Host: Identifiable {
         timer = nil
         connection?.cancel()
         connection = nil
+        tunnel?.stop()
+        tunnel = nil
         pending = Data()
         online = false
         apps = nil; processes = nil; stopped = nil
@@ -253,7 +368,23 @@ struct Host: Identifiable {
         refresh(list)
         guard let item = list.first(where: { $0.profile.id == selected }) else { return }
         guard let identity = item.clientIdentity() else { status = "인증서를 다시 가져오세요"; return }
-        let socket = makeConnection(ip: item.profile.host, pin: item.profile.serverPin, identity: identity)
+        if preferUSB || item.profile.host == Pairing.usbHost {
+            let tunnel = USBTunnel()
+            self.tunnel = tunnel
+            status = "USB 연결 대기 중 · Mac에서 PulseDeck을 실행하세요"
+            tunnel.onPort = { [weak self] port in
+                self?.connectTLS(item, identity: identity, ip: USBTunnel.loopback, port: port, usb: true)
+            }
+            tunnel.onDisconnect = { [weak self] in self?.retry() }
+            do { try tunnel.start() } catch { retry() }
+        } else {
+            connectTLS(item, identity: identity, ip: item.profile.host)
+        }
+    }
+
+    private func connectTLS(_ item: Credential, identity: ClientCertificate, ip: String,
+                            port: NWEndpoint.Port = 8744, usb: Bool = false) {
+        let socket = makeConnection(ip: ip, port: port, pin: item.profile.serverPin, identity: identity)
         let binding = item.binding
         connection = socket
         status = "인증 중…"
@@ -268,7 +399,8 @@ struct Host: Identifiable {
                     self.stop()
                     self.status = "TLS 인증 실패 · 주소를 확인하고 기존 인증서를 폐기 후 재발급하세요"
                 case .failed, .cancelled: self.retry()
-                case .waiting: self.status = "로컬 네트워크 접근과 Mac 주소를 확인하세요"
+                case .waiting:
+                    if !usb { self.status = "로컬 네트워크 접근과 Mac 주소를 확인하세요" }
                 default: break
                 }
             }
@@ -299,7 +431,7 @@ struct Host: Identifiable {
                     return
                 }
                 if end || error != nil {
-                    if self.online { self.retry() }
+                    if self.online || self.tunnel != nil { self.retry() }
                     else {
                         self.stop()
                         self.status = "등록 거부 또는 연결 중단 · 반복되면 인증서를 폐기 후 재발급하세요"

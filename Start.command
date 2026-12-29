@@ -3,9 +3,9 @@ set -eu
 cd "${0:A:h}"
 umask 077
 label=local.pulsedeck.ipad
+dest="$HOME/Library/Application Support/PulseDeck/runtime"
 python3 tools/devices.py init
 if ! launchctl list "$label" >/dev/null 2>&1; then
-  dest="$HOME/Library/Application Support/PulseDeck/runtime"
   mkdir -p "$dest/tools/bin" "$dest/Plugins"
   /usr/bin/xcrun swiftc tools/Launcher.swift -o "$dest/tools/Launcher.new"
   mv "$dest/tools/Launcher.new" "$dest/tools/Launcher"
@@ -19,16 +19,20 @@ if ! launchctl list "$label" >/dev/null 2>&1; then
   for plugin in Plugins/*(N); do
     cp -R "$plugin" "$dest/Plugins/"
   done
+  : > "$dest/server.log"
   launchctl submit -l "$label" -e "$dest/server.log" -- "$dest/pulsedeck"
 fi
 for attempt in {1..40}; do
   pid=$(launchctl list "$label" | awk '/"PID" =/ {gsub(";", "", $3); print $3}')
-  if [[ -n "$pid" ]] && /usr/sbin/lsof -nP -a -p "$pid" -iTCP:8744 -sTCP:LISTEN >/dev/null; then
+  if [[ -n "$pid" ]] && {
+    /usr/bin/grep -Fxq 'PulseDeck ready' "$dest/server.log" ||
+      /usr/sbin/lsof -nP -a -p "$pid" -iTCP:8744 -sTCP:LISTEN >/dev/null
+  }; then
     echo 'Pulse Deck · mTLS 전용 서버가 실행 중입니다. 등록은 Register.command, 해지는 Devices.command에서 진행하세요.'
     exit 0
   fi
   sleep 0.25
 done
-echo '서버 시작 실패. 네트워크와 server.log를 확인하세요.'
+echo '서버 시작 실패. server.log를 확인하세요.'
 launchctl remove "$label" || true
 exit 1

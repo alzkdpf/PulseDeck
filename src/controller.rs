@@ -4,7 +4,10 @@ use crate::{App, action};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{collections::HashSet, time::Duration};
-use tokio::time::{Instant, interval, timeout};
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    time::{Instant, interval, timeout},
+};
 use tokio_rustls::server::TlsStream;
 use tokio_util::codec::{Framed, LinesCodec};
 
@@ -48,8 +51,8 @@ impl Drop for Presses {
         }
     }
 }
-pub async fn session(
-    mut frames: Framed<TlsStream<tokio::net::TcpStream>, LinesCodec>,
+pub async fn session<S: AsyncRead + AsyncWrite + Unpin>(
+    mut frames: Framed<TlsStream<S>, LinesCodec>,
     app: App,
     device: Device,
 ) {

@@ -15,11 +15,14 @@ struct PairSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section("연결 방식") {
+                    Toggle("USB 케이블로 연결", isOn: $client.preferUSB)
+                }
                 Section("Mac 추가") {
-                    Text("내 Mac에서 발급한 .pulsedeck 파일을 AirDrop으로 받아 파일 앱에 저장하세요. Mac에 표시된 암호는 별도로 입력합니다.")
+                    Text("내 Mac에서 발급한 .pulsedeck 파일을 iPad의 파일 앱에 저장하세요. Mac에 표시된 암호는 별도로 입력합니다.")
                     Button("연결 파일 선택", systemImage: "doc.badge.plus") { picking = true }
                     if let profile {
-                        Text(profile.name + " · " + profile.host)
+                        Text(profile.name + " · " + (profile.host == Pairing.usbHost ? "USB" : profile.host))
                         Text("서버 인증서 SHA-256").font(.caption)
                         Text(profile.serverPin).font(.caption.monospaced()).textSelection(.enabled)
                         SecureField("인증서 암호", text: $password)
@@ -36,7 +39,7 @@ struct PairSheet: View {
                     Section("등록한 Mac") {
                         ForEach(client.hosts) { host in
                             VStack(alignment: .leading, spacing: 10) {
-                                Button(host.name + " · " + host.ip) { client.select(host.id); dismiss() }
+                                Button(host.name + " · " + (host.ip == Pairing.usbHost ? "USB" : host.ip)) { client.select(host.id); dismiss() }
                                 if editing?.id == host.id {
                                     TextField("사설 IPv4", text: $ip).keyboardType(.decimalPad)
                                         .textFieldStyle(.roundedBorder)
@@ -46,7 +49,7 @@ struct PairSheet: View {
                                     }
                                 } else {
                                     HStack {
-                                        Button("주소 변경") { ip = host.ip; editing = host; error = "" }
+                                        Button("주소 변경") { ip = host.ip == Pairing.usbHost ? "" : host.ip; editing = host; error = "" }
                                         Spacer()
                                         Button("잊기", role: .destructive) { removing = host }
                                     }

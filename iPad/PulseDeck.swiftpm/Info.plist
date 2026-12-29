@@ -3,6 +3,10 @@
 <plist version="1.0">
 <dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>같은 Wi-Fi의 PulseDeck Mac에 연결합니다.</string>
+	<string>로컬 네트워크의 PulseDeck Mac에 연결합니다.</string>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 </dict>
 </plist>
