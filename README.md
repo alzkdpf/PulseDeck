@@ -62,18 +62,34 @@ python3 tools/test-mtls.py --usb
 ## 수집 범위
 
 - 현재 Mac의 로컬 CLI 세션 기록을 30초마다 읽습니다. 최근 5분의 이벤트로 활동을 추정합니다. 종료 이벤트가 없는 오래된 세션은 유휴로 표시합니다. 캐시 입력이 포함되어 구독 한도와 토큰 수는 비례하지 않습니다. 브라우저 사용량과 다른 Mac의 로그는 포함되지 않습니다.
-- 계정 한도는 3분 간격으로 갱신합니다. Codex CLI는 로그인된 앱 서버에서 조회합니다. Claude Code는 상태 표시줄의 마지막 유효한 5시간 및 주간 데이터를 각 초기화 시각까지 표시합니다. 새 세션에서 응답을 받은 뒤 확인하세요. 아래 명령으로 기존 상태 표시줄 설정을 복원할 수 있습니다.
+- 계정 한도는 3분 간격으로 갱신합니다. Codex CLI는 로그인된 앱 서버에서 조회합니다. Claude Code는 상태 표시줄의 마지막 유효한 5시간 및 주간 데이터를 각 초기화 시각까지 표시합니다.
 - Gemini는 Antigravity CLI의 agy usage --json으로 공유 한도를 확인합니다. 별도 Mac은 brew install --cask antigravity-cli 후 agy login을 실행하세요. 자동 조회 실패 시 수동 파일은 15분간 유효합니다.
 - 대화 본문을 iPad로 보내지 않습니다. Claude Code의 로컬 세션과 기록, Gemini CLI 기록과 Antigravity CLI 1.6의 로컬 단계 메타데이터를 집계합니다. 웹과 다른 기기의 토큰은 포함하지 않습니다. 세션 상태가 없는 기록은 최근 5분 활동으로 추정합니다. CLI 형식이 바뀌면 일부 누락될 수 있습니다.
 - Start.command는 실행 파일, 플러그인 및 수집기를 ~/Library/Application Support/PulseDeck/runtime에 복사합니다. 변경 후 Stop.command 및 Start.command로 재시작하세요. 실행 로그는 해당 폴더의 server.log입니다.
 
+### Claude Code 5시간·주간 한도 연결하기
+
+PulseDeck 서버와 Claude Code를 실행하는 Mac에서 한 번만 설정하세요. 한 줄 설치 가이드로 서버를 설치했다면 아래 명령을 그대로 터미널에 붙여넣으세요. 소스 폴더에서 실행 중이라면 경로를 `./tools/quota-input.py`로 바꾸세요.
+
 ```sh
-python3 tools/quota-input.py uninstall-claude
-python3 tools/quota-input.py install-claude
-python3 tools/quota-input.py gemini < quota.json
+python3 "$HOME/Applications/PulseDeck/tools/quota-input.py" install-claude
 ```
 
-각 명령은 순서대로 복원, 설치, Gemini 가져오기를 수행합니다. 필요한 명령 한 줄만 실행하세요.
+수집기는 기존 Claude Code 상태 표시줄을 유지합니다. 새 Claude Code 세션에서 질문을 보내 응답을 한 번 받은 뒤 iPad의 **AI 모니터**를 확인하세요. 서버가 한도를 갱신하기까지 최대 3분 정도 걸릴 수 있습니다. 이 설정은 Mac에서 적용되며 현재 iPad 앱에서 확인할 수 있습니다.
+
+한도가 비어 있으면 아래 명령으로 한도 데이터가 저장됐는지 확인하세요. `/usage`에 5시간·주간 한도가 보여도 Claude Code가 상태 표시줄에 값을 전달해야 PulseDeck에 표시됩니다. 조직 계정이나 게이트웨이 설정에 따라 제공되는 항목이 다를 수 있습니다.
+
+```sh
+ls -l "$HOME/.config/pulsedeck/claude-statusline.json"
+```
+
+수집기를 제거하고 기존 상태 표시줄 설정으로 복원하려면 아래 명령을 실행하세요.
+
+```sh
+python3 "$HOME/Applications/PulseDeck/tools/quota-input.py" uninstall-claude
+```
+
+Gemini 한도를 수동으로 가져오려면 PulseDeck 폴더에서 `python3 tools/quota-input.py gemini < quota.json`을 실행하세요.
 
 ### 프로세스와 세션
 프로세스 탭은 현재 Mac 계정의 프로세스 목록을 열려 있는 동안 5초 간격으로 조회합니다. 이름이나 PID로 검색하고 CPU나 메모리 순으로 정렬할 수 있습니다. 잠금 표시가 없는 항목은 상세 화면에서 확인 후 종료 요청(SIGTERM)을 보낼 수 있습니다. 저장 전 내용이 사라질 수 있으며 강제 종료로 재시도하지 않습니다.
