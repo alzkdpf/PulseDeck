@@ -2,35 +2,22 @@
 
 ## 새 Mac에 서버 설치하기
 
-Mac에 Xcode를 설치하고 처음 실행할 때 필요한 구성 요소 설치를 마치세요. 서버를 시작할 때 Xcode의 Swift 컴파일러를 사용합니다. 아래 명령은 Homebrew가 설치된 Mac의 터미널에서 실행합니다. GitHub의 `main` 소스 압축 파일을 다운로드하므로 Git 클론이나 GitHub 로그인 없이 설치할 수 있습니다.
+최신 PulseDeck 앱이 iPad에 설치되어 있다면 새 Mac에는 서버만 설치하면 됩니다. Mac에 Homebrew와 Xcode를 설치하고 Xcode의 초기 설정을 마친 뒤, 터미널에서 아래 한 줄을 실행하세요.
 
 ```sh
-brew install python openssl@3 rust
-export PATH="$(brew --prefix openssl@3)/bin:$PATH"
-openssl version
-(
-  set -e
-  archive_dir="$(mktemp -d)"
-  trap 'rm -f "$archive_dir/PulseDeck.tar.gz"; rmdir "$archive_dir"' EXIT
-  install_dir="$HOME/Applications/PulseDeck"
-  curl -fL --retry 3 -o "$archive_dir/PulseDeck.tar.gz" \
-    https://codeload.github.com/alzkdpf/PulseDeck/tar.gz/refs/heads/main
-  mkdir -p "$HOME/Applications"
-  mkdir "$install_dir"
-  tar -xzf "$archive_dir/PulseDeck.tar.gz" -C "$install_dir" --strip-components 1
-  cd "$install_dir"
-  cargo build --release --locked
-  cp target/release/pulsedeck .
-  ./Start.command
-)
+(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/alzkdpf/PulseDeck/main/install.sh -o "$installer" && sh "$installer")
 ```
 
-`openssl version` 출력에서 OpenSSL 3인지 확인하세요. `Start.command`에 서버가 실행 중이라고 표시되면 아래 USB 등록 단계로 넘어갑니다. 설치 위치는 `~/Applications/PulseDeck`입니다. 이미 그 폴더가 있으면 기존 파일에 덮어쓰지 않도록 설치 명령이 중단됩니다. 설치 폴더에서 `./Start.command`로 서버를 시작하고 `./Stop.command`로 중지할 수 있습니다.
+설치 스크립트는 Python, OpenSSL 3, Rust를 준비하고 GitHub 소스 압축 파일을 내려받아 서버를 빌드합니다. Git 클론과 GitHub 로그인 없이 `~/Applications/PulseDeck`에 설치하고 서버를 시작합니다. 기존 설치 폴더가 있으면 설치를 중단합니다. 설치 후에는 그 폴더의 `./Start.command`와 `./Stop.command`로 서버를 관리할 수 있습니다.
 
 ### USB로 처음 등록하기
 
 1. 최신 PulseDeck 앱이 설치된 iPad의 잠금을 풀고 데이터 전송이 가능한 USB 케이블로 Mac에 연결합니다. iPad에 **이 컴퓨터를 신뢰**가 표시되면 승인합니다.
-2. 같은 터미널에서 `cd "$HOME/Applications/PulseDeck"`으로 이동한 뒤 `./Register.command`를 실행합니다. iPad 이름을 입력하고 주소에는 `usb`를 입력합니다.
+2. 터미널에서 아래 명령을 실행합니다. iPad 이름을 입력하고 주소에는 `usb`를 입력합니다.
+
+   ```sh
+   PATH="$(brew --prefix openssl@3)/bin:$PATH" "$HOME/Applications/PulseDeck/Register.command"
+   ```
 3. Finder에서 생성된 `.pulsedeck` 파일을 **iPad → 파일 → PulseDeck**으로 드래그합니다. iPad 앱의 **Mac 연결 관리 → 연결 파일 선택**에서 파일을 가져오고 터미널에 표시된 암호를 입력합니다.
 4. 앱에 **연결됨**이 표시되면 Finder 키를 눌러 해당 Mac에서 Finder가 열리는지 확인합니다. 확인 후 양쪽의 전송용 파일을 삭제합니다.
 
