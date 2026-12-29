@@ -41,9 +41,16 @@ private final class PermissionFileTile: NSView, NSDraggingSource {
         layer?.borderWidth = 1
         let image = NSImageView(image: icon)
         image.imageScaling = .scaleProportionallyUpOrDown
-        let title = NSTextField(labelWithString: "osascript을 설정 목록으로 드래그")
+        let title = NSTextField(labelWithString: "osascript")
         title.font = .systemFont(ofSize: 14, weight: .semibold)
-        let content = NSStackView(views: [image, title])
+        let hint = NSTextField(labelWithString: "이 파일을 시스템 설정의 앱 목록으로 끌어다 놓으세요")
+        hint.textColor = .secondaryLabelColor
+        hint.font = .systemFont(ofSize: 11)
+        let labels = NSStackView(views: [title, hint])
+        labels.orientation = .vertical
+        labels.alignment = .leading
+        labels.spacing = 3
+        let content = NSStackView(views: [image, labels])
         content.spacing = 10
         content.alignment = .centerY
         content.translatesAutoresizingMaskIntoConstraints = false
@@ -65,6 +72,10 @@ private final class PermissionFileTile: NSView, NSDraggingSource {
 
     override func mouseDown(with event: NSEvent) {}
 
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .openHand)
+    }
+
     override func mouseDragged(with event: NSEvent) {
         let location = convert(event.locationInWindow, from: nil)
         let item = NSDraggingItem(pasteboardWriter: file as NSURL)
@@ -80,7 +91,7 @@ private final class PermissionFileTile: NSView, NSDraggingSource {
 private final class PermissionGuide: NSObject, NSWindowDelegate {
     private let file = URL(fileURLWithPath: "/usr/bin/osascript")
     private let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
-    private let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 450, height: 196),
+    private let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 485, height: 275),
                                 styleMask: [.titled, .closable, .utilityWindow],
                                 backing: .buffered, defer: false)
 
@@ -91,17 +102,22 @@ private final class PermissionGuide: NSObject, NSWindowDelegate {
         panel.delegate = self
 
         let instruction = NSTextField(wrappingLabelWithString:
-            "기기 제어 및 데이터 접근(손쉬운 사용) 목록에 아래 파일을 끌어다 놓고 스위치를 켜세요.")
-        instruction.font = .systemFont(ofSize: 14)
+            "1. 함께 열린 시스템 설정에서 ‘기기 제어 및 데이터 접근’ 앱 목록을 찾으세요. 일부 macOS에서는 ‘손쉬운 사용’으로 표시됩니다.")
+        let next = NSTextField(wrappingLabelWithString:
+            "2. 위 파일을 목록에 놓고 osascript 옆 스위치를 켜세요. 그런 다음 iPad에서 권한 진단을 다시 누르세요.")
+        let fallback = NSTextField(wrappingLabelWithString:
+            "드롭이 되지 않으면 경로를 복사한 뒤 설정 목록의 + → ⌘⇧G에서 붙여넣으세요.")
+        fallback.textColor = .secondaryLabelColor
+        fallback.font = .systemFont(ofSize: 11)
         let tile = PermissionFileTile(file: file)
         let settingsButton = NSButton(title: "시스템 설정 열기", target: self, action: #selector(openSettings))
         let copyButton = NSButton(title: "경로 복사", target: self, action: #selector(copyPath(_:)))
         let buttons = NSStackView(views: [settingsButton, copyButton])
         buttons.spacing = 8
-        let stack = NSStackView(views: [instruction, tile, buttons])
+        let stack = NSStackView(views: [instruction, tile, next, fallback, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 15
+        stack.spacing = 11
         stack.translatesAutoresizingMaskIntoConstraints = false
         guard let content = panel.contentView else { return }
         content.addSubview(stack)
@@ -110,6 +126,8 @@ private final class PermissionGuide: NSObject, NSWindowDelegate {
             stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
             stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 18),
             instruction.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            next.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            fallback.widthAnchor.constraint(equalTo: stack.widthAnchor),
             tile.widthAnchor.constraint(equalTo: stack.widthAnchor),
             tile.heightAnchor.constraint(equalToConstant: 60),
         ])

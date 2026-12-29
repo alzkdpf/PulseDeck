@@ -22,7 +22,7 @@ struct PairSheet: View {
                     Toggle("USB 케이블로 연결", isOn: $client.preferUSB)
                 }
                 Section("Mac 추가") {
-                    Text("내 Mac에서 발급한 .pulsedeck 파일을 iPad의 파일 앱에 저장하세요. Mac에 표시된 암호는 별도로 입력합니다.")
+                    Text("내 Mac 앱의 등록 QR을 스캔하세요. 연결 파일 방식으로 등록할 때는 Mac에 표시된 암호를 입력합니다.")
                     Button("연결 파일 선택", systemImage: "doc.badge.plus") { picking = true }
                     Button("Mac 등록 QR 스캔", systemImage: "qrcode.viewfinder") {
                         Task { await openScanner() }
@@ -81,14 +81,30 @@ struct PairSheet: View {
                     EnrollmentScanner { payload in
                         scanning = false
                         password = ""
-                        guard let payload, let data = EnrollmentQR.decode(payload),
-                              let scanned = try? JSONDecoder().decode(Pairing.self, from: data), scanned.valid else {
+                        guard let payload, let data = EnrollmentQR.decode(payload) else {
                             profile = nil
                             error = "PulseDeck 등록 QR을 읽지 못했습니다."
                             return
                         }
-                        profile = scanned
-                        error = ""
+                        if let ticket = try? JSONDecoder().decode(QRTicket.self, from: data),
+                           ticket.profile.valid, !ticket.password.isEmpty {
+                            profile = nil
+                            guard ticket.pairBy > Date().timeIntervalSince1970 else {
+                                error = "등록 QR이 만료되었습니다. Mac에서 새 QR을 만들어 주세요."
+                                return
+                            }
+                            if let message = client.pair(ticket.profile, password: ticket.password, useProfileTransport: true) {
+                                error = message
+                            } else {
+                                dismiss()
+                            }
+                        } else if let scanned = try? JSONDecoder().decode(Pairing.self, from: data), scanned.valid {
+                            profile = scanned
+                            error = ""
+                        } else {
+                            profile = nil
+                            error = "PulseDeck 등록 QR을 읽지 못했습니다."
+                        }
                     }
                     .navigationTitle("Mac 등록 QR")
                     .toolbar { Button("닫기") { scanning = false } }
@@ -122,6 +138,12 @@ struct PairSheet: View {
     }
 }
 
+private struct QRTicket: Decodable {
+    let profile: Pairing
+    let password: String
+    let pairBy: TimeInterval
+}
+
 private struct EnrollmentScanner: UIViewControllerRepresentable {
     let completed: (String?) -> Void
 
@@ -142,17 +164,22 @@ private struct EnrollmentScanner: UIViewControllerRepresentable {
 
     final class Coordinator: NSObject, DataScannerViewControllerDelegate {
         let completed: (String?) -> Void
+        private var finished = false
         init(completed: @escaping (String?) -> Void) { self.completed = completed }
 
         func dataScanner(_ scanner: DataScannerViewController, didAdd addedItems: [RecognizedItem], allItems: [RecognizedItem]) {
+            guard !finished else { return }
             for case .barcode(let barcode) in addedItems {
                 guard let value = barcode.payloadStringValue, value.hasPrefix("PD1:") else { continue }
+                finished = true
                 scanner.stopScanning()
                 completed(value)
                 return
             }
         }
         func dataScanner(_ scanner: DataScannerViewController, becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable) {
+            guard !finished else { return }
+            finished = true
             completed(nil)
         }
     }

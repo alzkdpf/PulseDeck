@@ -16,6 +16,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(os.environ.get("PULSE_TLS_DIR", "~/.config/pulsedeck/tls")).expanduser().resolve()
 OPENSSL = next((s for s in (
@@ -109,8 +110,11 @@ def issue(args, registry):
                       "PBE-SHA1-3DES", "-macalg", "sha1", "-passout", "stdin",
                       data=(password + "\n").encode())
         expiry = openssl("x509", "-in", cert, "-noout", "-enddate").decode().strip().split("=", 1)[1]
-        registry["devices"].append(dict(id=device, name=name, fingerprint=fingerprint(cert),
-                                         expires=ssl.cert_time_to_seconds(expiry)))
+        entry = dict(id=device, name=name, fingerprint=fingerprint(cert),
+                     expires=ssl.cert_time_to_seconds(expiry))
+        if args.qr:
+            entry["pairBy"] = int(time.time()) + 120
+        registry["devices"].append(entry)
     exports = ROOT / "exports"
     exports.mkdir(mode=0o700, exist_ok=True)
     export = exports / (device + ".pulsedeck")
@@ -124,6 +128,8 @@ def issue(args, registry):
         raise
     print("File:", export)
     print("Password:", password)
+    if args.qr:
+        print("Pair by:", entry["pairBy"])
     if args.reveal:
         subprocess.run(["open", "-R", str(export)], check=False)
 
@@ -138,7 +144,9 @@ def main():
     connection = p.add_mutually_exclusive_group(required=True)
     connection.add_argument("--host")
     connection.add_argument("--usb", action="store_true")
-    p.add_argument("--reveal", action="store_true")
+    presentation = p.add_mutually_exclusive_group()
+    presentation.add_argument("--reveal", action="store_true")
+    presentation.add_argument("--qr", action="store_true")
     sub.add_parser("revoke").add_argument("id")
     args = parser.parse_args()
     os.umask(0o077)

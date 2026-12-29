@@ -35,6 +35,10 @@ pub struct Device {
 }
 
 impl Device {
+    fn binding_path(&self) -> PathBuf {
+        self.registry.with_file_name("bindings").join(&self.fingerprint)
+    }
+
     pub fn allowed(&self) -> bool {
         let Some(data) = fs::read(&self.registry)
             .ok()
@@ -47,10 +51,16 @@ impl Device {
             entries.iter().any(|entry| {
                 entry["fingerprint"].as_str() == Some(&self.fingerprint)
                     && entry["expires"].as_i64().is_some_and(|t| t > now)
+                    && (entry.get("pairBy").is_none()
+                        || entry["pairBy"].as_i64().is_some_and(|t| t > now)
+                        || self.binding_path().metadata().is_ok_and(|file| file.len() == 32))
             })
         })
     }
     fn bind(&self, first: &str) -> bool {
+        if !self.allowed() {
+            return false;
+        }
         let Ok(data) = serde_json::from_str::<Value>(first) else {
             return false;
         };
@@ -64,10 +74,7 @@ impl Device {
         {
             return false;
         }
-        let file = self
-            .registry
-            .with_file_name("bindings")
-            .join(&self.fingerprint);
+        let file = self.binding_path();
         let digest = Sha256::digest(secret.as_bytes());
         match fs::OpenOptions::new()
             .create_new(true)
@@ -82,6 +89,35 @@ impl Device {
             Err(_) => false,
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn qr_deadline_applies_only_before_first_binding() {
+    let root = std::env::temp_dir().join(format!(
+        "pulsedeck-qr-test-{}-{}", std::process::id(), chrono::Utc::now().timestamp_nanos_opt().unwrap()
+    ));
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(root.join("bindings")).unwrap();
+    let device = Device { registry: root.join("registry.json"), fingerprint: "test-device".into() };
+    let now = chrono::Utc::now().timestamp();
+    let write_deadline = |deadline| {
+        let data = serde_json::json!({"devices":[{
+            "fingerprint": "test-device", "expires": now + 3600, "pairBy": deadline
+        }]});
+        fs::write(&device.registry, data.to_string()).unwrap();
+    };
+    let hello = serde_json::json!({"binding": "a".repeat(64)}).to_string();
+    write_deadline(now - 1);
+    assert!(!device.allowed());
+    assert!(!device.bind(&hello));
+    write_deadline(now + 120);
+    assert!(device.bind(&hello));
+    write_deadline(now - 1);
+    assert!(device.allowed());
+    assert!(device.bind(&hello));
+    assert!(!device.bind(&serde_json::json!({"binding": "b".repeat(64)}).to_string()));
+    fs::remove_dir_all(root).unwrap();
 }
 pub fn directory() -> io::Result<PathBuf> {
     if let Some(p) = std::env::var_os("PULSE_TLS_DIR") {

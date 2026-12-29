@@ -80,7 +80,7 @@ private struct MacHome: View {
     @State private var usb = true
     @State private var ip = ""
     @State private var qr: CGImage?
-    @State private var password = ""
+    @State private var pairBy: Date?
     private let home = FileManager.default.homeDirectoryForCurrentUser
     private let bundle = Bundle.main.resourceURL!.appending(path: "server")
     private let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
@@ -124,15 +124,18 @@ private struct MacHome: View {
                 if !usb { TextField("Mac 사설 IPv4", text: $ip) }
                 Button("등록 QR 만들기") { issue() }
                     .disabled(busy || !online || tabletName.trimmingCharacters(in: .whitespaces).isEmpty)
-                if let qr {
-                    Image(qr, scale: 1, label: Text("PulseDeck 등록 QR"))
-                        .resizable().interpolation(.none).scaledToFit().frame(maxWidth: 390)
-                        .frame(maxWidth: .infinity)
-                    Text("iPad의 Mac 연결 관리에서 QR을 스캔한 뒤 아래 암호를 입력하세요.")
-                }
-                if !password.isEmpty {
-                    Text(password).font(.body.monospaced()).textSelection(.enabled)
-                    Button("등록 화면 닫기") { qr = nil; password = "" }
+                if let qr, let pairBy {
+                    TimelineView(.periodic(from: .now, by: 1)) { timeline in
+                        if timeline.date < pairBy {
+                            Image(qr, scale: 1, label: Text("PulseDeck 등록 QR"))
+                                .resizable().interpolation(.none).scaledToFit().frame(maxWidth: 390)
+                                .frame(maxWidth: .infinity)
+                            Text("내 iPad에서 이 QR을 스캔하세요. 만료 \(pairBy.formatted(date: .omitted, time: .shortened))")
+                        } else {
+                            Text("QR이 만료되었습니다. 새 등록 QR을 만들어 주세요.").foregroundStyle(.secondary)
+                        }
+                    }
+                    Button("등록 화면 닫기") { self.qr = nil; self.pairBy = nil }
                 }
                 if !message.isEmpty { Text(message).font(.callout).foregroundStyle(.secondary).textSelection(.enabled) }
             }.padding(24)
@@ -185,10 +188,16 @@ private struct MacHome: View {
     }
 
     private func issue() {
-        busy = true; message = ""; qr = nil; password = ""
+        let runtime = home.appending(path: "Library/Application Support/PulseDeck/runtime/pulsedeck")
+        guard lastStartedBuild == build,
+              FileManager.default.contentsEqual(atPath: runtime.path, andPath: bundle.appending(path: "pulsedeck").path) else {
+            message = "만료 시간이 적용되도록 이 앱에서 서버를 다시 시작한 뒤 등록 QR을 만들어 주세요."
+            return
+        }
+        busy = true; message = ""; qr = nil; pairBy = nil
         let script = bundle.appending(path: "tools/devices.py")
         let mode = usb ? ["--usb"] : ["--host", ip.trimmingCharacters(in: .whitespaces)]
-        let arguments = [script.path, "issue"] + mode + ["--", tabletName]
+        let arguments = [script.path, "issue", "--qr"] + mode + ["--", tabletName]
         let env = environment
         let interpreter = python
         Task {
@@ -197,21 +206,26 @@ private struct MacHome: View {
             guard result.ok else { message = result.text; return }
             let lines = result.text.split(separator: "\n")
             guard let fileLine = lines.first(where: { $0.hasPrefix("File: ") }),
-                  let passLine = lines.first(where: { $0.hasPrefix("Password: ") }) else {
+                  let passLine = lines.first(where: { $0.hasPrefix("Password: ") }),
+                  let expiryLine = lines.first(where: { $0.hasPrefix("Pair by: ") }),
+                  let expiry = TimeInterval(expiryLine.dropFirst(9)) else {
                 message = "등록 파일을 만들지 못했습니다."
                 return
             }
             let file = URL(fileURLWithPath: String(fileLine.dropFirst(6)))
-            guard let data = try? Data(contentsOf: file), let payload = EnrollmentQR.encode(data),
+            defer { try? FileManager.default.removeItem(at: file) }
+            guard let data = try? Data(contentsOf: file),
+                  let profile = try? JSONSerialization.jsonObject(with: data),
+                  let ticket = try? JSONSerialization.data(withJSONObject: [
+                    "profile": profile, "password": String(passLine.dropFirst(10)), "pairBy": expiry,
+                  ]),
+                  let payload = EnrollmentQR.encode(ticket),
                   let image = makeQR(payload) else {
-                message = "QR이 너무 큽니다. Finder에서 연결 파일을 사용하세요."
-                NSWorkspace.shared.activateFileViewerSelecting([file])
-                password = String(passLine.dropFirst(10))
+                message = "등록 QR을 만들 수 없습니다. 새 등록 QR을 만들어 주세요."
                 return
             }
             qr = image
-            password = String(passLine.dropFirst(10))
-            try? FileManager.default.removeItem(at: file)
+            pairBy = Date(timeIntervalSince1970: expiry)
         }
     }
 

@@ -354,7 +354,7 @@ struct Host: Identifiable {
         if !hosts.contains(where: { $0.id == selected }) { selected = hosts.first?.id ?? "" }
     }
 
-    func pair(_ profile: Pairing, password: String) -> String? {
+    func pair(_ profile: Pairing, password: String, useProfileTransport: Bool = false) -> String? {
         guard var list = Credential.read() else { return keyError }
         guard let binding = list.first(where: { $0.profile.id == profile.id })?.binding ?? Credential.newBinding()
             else { return "기기 등록에 필요한 난수를 만들 수 없습니다." }
@@ -363,7 +363,13 @@ struct Host: Identifiable {
         list.removeAll { $0.profile.id == profile.id }
         list.insert(item, at: 0)
         guard Credential.save(list) else { return keyError }
-        select(profile.id)
+        let usb = profile.host == Pairing.usbHost
+        if useProfileTransport && preferUSB != usb {
+            selected = profile.id
+            preferUSB = usb
+        } else {
+            select(profile.id)
+        }
         return nil
     }
 
