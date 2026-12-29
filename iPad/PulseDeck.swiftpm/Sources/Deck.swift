@@ -438,6 +438,7 @@ private struct SessionTile: View {
                 VStack(alignment:.leading,spacing:5) {
                     Text(row.agent.name ?? "세션").font(.title3.bold()).lineLimit(1).minimumScaleFactor(0.65)
                     Label(row.provider.capitalized,systemImage:Monitor.symbol(row.provider)).font(.subheadline.bold()).foregroundStyle(color)
+                    Text(row.agent.model ?? "모델 미확인").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
                 HStack(spacing:6) {
@@ -664,6 +665,7 @@ private struct TaskDetail: View {
                 if let a = agent {
                     Section(target.provider.capitalized) {
                         LabeledContent("세션",value:a.name ?? "—")
+                        LabeledContent("모델",value:a.model ?? "미확인")
                         LabeledContent("상태",value:["active":"실행 중","idle":"유휴","ended":"종료","waiting":"입력 대기","open":"열림"][a.status ?? ""] ?? "미확인")
                         if let t = a.updated { LabeledContent("최근 기록",value:Date(timeIntervalSince1970:t).formatted()) }
                         if let i = a.input { LabeledContent("오늘 입력 토큰",value:i.formatted()) }

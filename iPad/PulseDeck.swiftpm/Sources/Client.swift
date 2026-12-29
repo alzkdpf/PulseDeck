@@ -28,7 +28,7 @@ struct DeckState: Decodable {
         let online: Bool?
     }
     struct Usage: Decodable, Identifiable {
-        struct Agent: Decodable { let name, status, link: String?; let updated: Double?; let input, output: Int? }
+        struct Agent: Decodable { let name, status, link, model: String?; let updated: Double?; let input, output: Int? }
         let id: String
         let input, output: Int?
         let agents: [Agent]?

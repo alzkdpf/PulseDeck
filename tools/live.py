@@ -1,9 +1,11 @@
 """Local CLI metrics only. No prompt, filename or account identifiers are exported."""
 import datetime as dt
+import getpass
 import json
 import os
 from pathlib import Path
 import sqlite3
+import shutil
 import subprocess
 import sys
 import time
@@ -12,6 +14,50 @@ HOME = Path.home()
 ROOT = HOME / ".gemini/antigravity-cli"
 NOW = time.time()
 START = dt.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+def claude_quota():
+    paths = [shutil.which("claude"), HOME/".local/bin/claude", HOME/".claude/local/claude",
+             Path("/opt/homebrew/bin/claude"), Path("/usr/local/bin/claude")]
+    cli = next((str(p) for p in paths if p and os.access(p, os.X_OK)), None)
+    if not cli:
+        return {}
+    request = dict(type="control_request", request_id="pulsedeck-usage",
+                   request=dict(subtype="get_usage", skip_behaviors=True))
+    try:
+        env = os.environ.copy()
+        if not env.get("USER"):
+            env["USER"] = getpass.getuser()
+        result = subprocess.run(
+            [cli, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
+             "--verbose", "--model", "haiku", "--setting-sources", "", "--no-session-persistence"],
+            input=json.dumps(request)+"\n", text=True, capture_output=True, timeout=8,
+            cwd=HOME, env=env,
+        )
+        if result.returncode:
+            return {}
+        for line in result.stdout.splitlines():
+            event = json.loads(line)
+            if event.get("type") != "control_response":
+                continue
+            response = event.get("response") or {}
+            if response.get("request_id") != request["request_id"] or response.get("subtype") != "success":
+                continue
+            limits = (response.get("response") or {}).get("rate_limits") or {}
+            for entry in limits.get("model_scoped") or []:
+                if str(entry.get("display_name", "")).casefold().split()[:1] != ["fable"]:
+                    continue
+                used = entry.get("utilization")
+                if type(used) not in (float, int) or not 0 <= used <= 100:
+                    continue
+                reset = entry.get("resets_at")
+                epoch = reset if type(reset) is int else (
+                    int(dt.datetime.fromisoformat(reset.replace("Z", "+00:00")).timestamp())
+                    if isinstance(reset, str) else None
+                )
+                return dict(used_percentage=used, resets_at=epoch)
+    except (OSError, ValueError, TypeError, AttributeError, subprocess.TimeoutExpired):
+        pass
+    return {}
 
 def quota():
     agy = next((p for p in [Path(__file__).parent/"bin/agy", HOME/".local/bin/agy", Path("/opt/homebrew/bin/agy"), Path("/usr/local/bin/agy")] if p.is_file()), None)
@@ -134,4 +180,11 @@ def claude():
     return result
 
 if __name__ == "__main__":
-    print(json.dumps(quota() if sys.argv[1]=="quota" else dict(gemini=gemini(),claude=claude()),ensure_ascii=False))
+    mode = sys.argv[1]
+    if mode == "quota":
+        result = quota()
+    elif mode == "claude-quota":
+        result = claude_quota()
+    else:
+        result = dict(gemini=gemini(), claude=claude())
+    print(json.dumps(result, ensure_ascii=False))

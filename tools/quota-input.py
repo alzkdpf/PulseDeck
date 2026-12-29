@@ -48,7 +48,7 @@ def capture_claude(raw):
     if not isinstance(rate_limits, dict):
         rate_limits = {}
     limits = {}
-    for key in ("five_hour", "seven_day", "spend_limit"):
+    for key in ("five_hour", "seven_day", "seven_day_fable", "spend_limit"):
         bucket = rate_limits.get(key)
         if not isinstance(bucket, dict):
             continue

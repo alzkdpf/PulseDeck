@@ -20,7 +20,7 @@ if ! launchctl list "$label" >/dev/null 2>&1; then
     cp -R "$plugin" "$dest/Plugins/"
   done
   : > "$dest/server.log"
-  launchctl submit -l "$label" -e "$dest/server.log" -- "$dest/pulsedeck"
+  launchctl submit -l "$label" -e "$dest/server.log" -- "$dest/pulsedeck" --check-shortcut-permissions
 fi
 for attempt in {1..40}; do
   pid=$(launchctl list "$label" | awk '/"PID" =/ {gsub(";", "", $3); print $3}')

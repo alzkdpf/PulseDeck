@@ -1,4 +1,4 @@
-//! Local transcript counters. Only anonymous session labels and totals leave this module.
+//! Local transcript counters and session model metadata.
 use chrono::{DateTime, Local, NaiveDate};
 use serde_json::{Value, json};
 use std::{
@@ -52,8 +52,21 @@ struct Session {
     records: bool,
     fallback: Total,
     previous: Option<(u64, u64)>,
+    model: Option<(i64, String)>,
 }
 impl Session {
+    fn observe_model(&mut self, t: i64, value: &Value) {
+        if let Some(model) = value.as_str()
+            && !model.is_empty()
+            && model.len() <= 120
+            && !model.chars().any(char::is_control)
+            && model != "<synthetic>"
+            && self.model.as_ref().is_none_or(|(at, _)| t >= *at)
+        {
+            self.model = Some((t, model.into()));
+        }
+    }
+
     fn observe(&mut self, t: i64, ended: bool) {
         if t >= self.updated {
             self.updated = t;
@@ -65,6 +78,9 @@ impl Session {
         let Some(t) = timestamp(&row["timestamp"]) else {
             return;
         };
+        if matches!(row["type"].as_str(), Some("turn_context" | "token_usage_record")) {
+            self.observe_model(t, &p["model"]);
+        }
         match row["type"].as_str().unwrap_or_default() {
             "session_meta" => {
                 self.sub = p["parent_thread_id"].is_string() || p["source"]["subagent"].is_object()
@@ -119,6 +135,9 @@ impl Session {
             "user" | "progress" => self.observe(t, false),
             "system" if row["subtype"] == "turn_duration" => self.observe(t, true),
             "assistant" => {
+                if row["isApiErrorMessage"] != true {
+                    self.observe_model(t, &msg["model"]);
+                }
                 self.observe(
                     t,
                     row["isApiErrorMessage"] == true
@@ -159,6 +178,7 @@ impl Session {
             "user" => self.observe(t, false),
             "error" => self.observe(t, true),
             "gemini" => {
+                self.observe_model(t, &row["model"]);
                 self.observe(
                     t,
                     !row["toolCalls"]
@@ -350,7 +370,7 @@ fn service(id: &str, root: PathBuf, now: i64, date: NaiveDate, live: &Value) -> 
             };
             let link = format!("{id}/{key}");
             d.agents.push(
-                json!({"name":format!("{label} {suffix}"),"status":status,"updated":s.updated,"link":link,"input":(d.total.input>before.0).then_some(d.total.input-before.0),"output":(d.total.output>before.1).then_some(d.total.output-before.1)}),
+                json!({"name":format!("{label} {suffix}"),"status":status,"updated":s.updated,"link":link,"model":s.model.map(|(_, model)| model),"input":(d.total.input>before.0).then_some(d.total.input-before.0),"output":(d.total.output>before.1).then_some(d.total.output-before.1)}),
             );
         }
     }

@@ -136,6 +136,7 @@ fn claude() -> Value {
     for (key, label) in [
         ("five_hour", "5시간"),
         ("seven_day", "주간"),
+        ("seven_day_fable", "Fable 주간"),
         ("spend_limit", "지출 한도"),
     ] {
         let bucket = &data["rate_limits"][key];
@@ -146,6 +147,15 @@ fn claude() -> Value {
             {
                 windows.extend(window(label, 100.0 - used, reset));
             }
+        }
+    }
+    if !windows.iter().any(|w| w["label"] == "Fable 주간") {
+        let fable = live("claude-quota");
+        let reset = fable["resets_at"].as_i64();
+        if let Some(used) = fable["used_percentage"].as_f64()
+            && reset.is_none_or(|at| at > now)
+        {
+            windows.extend(window("Fable 주간", 100.0 - used, reset));
         }
     }
     let at = data["at"]
@@ -168,7 +178,12 @@ fn claude() -> Value {
         };
         panel(windows, note)
     } else {
-        panel(windows, &format!("Claude Code · 마지막 응답 기준 {at}"))
+        let note = if at.is_empty() {
+            "Claude Code · 계정 한도".into()
+        } else {
+            format!("Claude Code · 상태 표시줄 {at}")
+        };
+        panel(windows, &note)
     }
 }
 

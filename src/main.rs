@@ -31,6 +31,40 @@ fn run(program: &str, args: &[&str]) -> Option<String> {
         .success()
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
+
+async fn check_shortcut_permissions() {
+    let mut probe = tokio::process::Command::new("/usr/bin/osascript");
+    probe.kill_on_drop(true).args([
+        "-e",
+        r#"tell application "System Events" to count windows of (first application process whose frontmost is true)"#,
+    ]);
+    let Ok(Ok(result)) = tokio::time::timeout(Duration::from_secs(45), probe.output()).await else {
+        eprintln!("단축키 권한 확인을 완료하지 못했습니다. Mac의 자동화 승인 창을 확인하세요.");
+        return;
+    };
+    if result.status.success() {
+        return;
+    }
+    let error = String::from_utf8_lossy(&result.stderr);
+    let pane = if error.contains("(-1743)") {
+        eprintln!("단축키를 쓰려면 개인정보 보호 및 보안 → 자동화에서 System Events 제어를 허용하세요.");
+        "Privacy_Automation"
+    } else if ["(-1719)", "(-25211)", "(-10004)"]
+        .iter()
+        .any(|code| error.contains(code))
+    {
+        eprintln!("단축키를 쓰려면 개인정보 보호 및 보안 → 손쉬운 사용에서 PulseDeck을 허용하세요.");
+        "Privacy_Accessibility"
+    } else {
+        eprintln!("단축키 권한을 확인하지 못했습니다: {}", error.trim());
+        return;
+    };
+    let _ = tokio::process::Command::new("/usr/bin/open")
+        .arg(format!("x-apple.systempreferences:com.apple.preference.security?{pane}"))
+        .status()
+        .await;
+}
+
 fn sound() -> Option<u64> {
     run(
         "/usr/bin/osascript",
@@ -300,6 +334,9 @@ async fn main() -> io::Result<()> {
         )),
     };
     if !test_mode {
+        if std::env::args().any(|arg| arg == "--check-shortcut-permissions") {
+            tokio::spawn(check_shortcut_permissions());
+        }
         refresh(app.clone(), "usage", 30, usage::collect);
         refresh(app.clone(), "quota", 180, quota::collect);
         metrics(app.clone());
