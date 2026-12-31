@@ -111,12 +111,14 @@ private struct MacHome: View {
                 HStack {
                     Button(online ? "서버 다시 시작" : "서버 시작") { start() }.buttonStyle(.borderedProminent)
                     Button("서버 중지") { stop() }.disabled(!online)
-                    Button("Mac 제어 권한") { openGuide() }
+                    Button("기존 제어 권한") { openGuide() }
                     Spacer()
                     Button("로그 열기") {
                         NSWorkspace.shared.open(home.appending(path: "Library/Application Support/PulseDeck/runtime/server.log"))
                     }
                 }.disabled(busy)
+                Divider()
+                MacKeyPanel()
                 Divider()
                 Text("iPad 연결").font(.headline)
                 TextField("iPad 이름", text: $tabletName)
@@ -143,6 +145,10 @@ private struct MacHome: View {
         .task {
             online = await Task.detached { serverRunning() }.value
             if online && !lastStartedBuild.isEmpty && lastStartedBuild != build { start() }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for:.seconds(5)) } catch { break }
+                if !busy { online = await Task.detached { serverRunning() }.value }
+            }
         }
     }
 
@@ -266,7 +272,7 @@ private struct PermissionStatus: Decodable {
     let message: String
 }
 
-private func serverPID() -> pid_t? {
+func serverPID() -> pid_t? {
     let result = run(URL(fileURLWithPath: "/bin/launchctl"), ["list", service])
     guard result.ok else { return nil }
     for line in result.text.split(separator: "\n") where line.contains("\"PID\"") {

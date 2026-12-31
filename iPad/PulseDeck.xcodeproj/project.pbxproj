@@ -5,6 +5,16 @@
 	};
 	objectVersion = 56;
 	objects = {
+    A00000000000000000000000 = {isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000001; buildPhases = (A00000000000000000000002,); buildRules = (); dependencies = (A00000000000000000000008,); name = MacControlUITests; productName = MacControlUITests; productReference = A00000000000000000000005; productType = "com.apple.product-type.bundle.ui-testing"; };
+    A00000000000000000000001 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000006,A00000000000000000000007,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+    A00000000000000000000002 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000003,); runOnlyForDeploymentPostprocessing = 0; };
+    A00000000000000000000003 = {isa = PBXBuildFile; fileRef = A00000000000000000000004; };
+    A00000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacControlUITests.swift; sourceTree = SOURCE_ROOT; };
+    A00000000000000000000005 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = MacControlUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+    A00000000000000000000008 = {isa = PBXTargetDependency; target = 000000000000000000000005; };
+    A00000000000000000000006 = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; PRODUCT_BUNDLE_IDENTIFIER = local.pulsedeck.uitests; PRODUCT_NAME = "$(TARGET_NAME)"; TARGETED_DEVICE_FAMILY = 2; SWIFT_VERSION = 5.0; TEST_TARGET_NAME = PulseDeck; }; name = Debug; };
+    A00000000000000000000007 = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; PRODUCT_BUNDLE_IDENTIFIER = local.pulsedeck.uitests; PRODUCT_NAME = "$(TARGET_NAME)"; TARGETED_DEVICE_FAMILY = 2; SWIFT_VERSION = 5.0; TEST_TARGET_NAME = PulseDeck; }; name = Release; };
+
 
 /* Begin PBXBuildFile section */
 		000000000000000000000026 /* EnrollmentQR.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000025 /* EnrollmentQR.swift */; };
@@ -37,6 +47,7 @@
 		000000000000000000000002 = {
 			isa = PBXGroup;
 			children = (
+                A00000000000000000000004,
 				000000000000000000000003 /* PulseDeck.swiftpm/Sources */,
 				000000000000000000000004 /* Products */,
 			);
@@ -105,6 +116,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+                A00000000000000000000000,
 				000000000000000000000005 /* PulseDeck */,
 			);
 		};

@@ -49,11 +49,11 @@ struct Deck: View {
     private var extras: Int {
         Int(stored[prefix+"#count"]?.action ?? "") ?? 0
     }
+    @AppStorage("deck.home.density") private var density = ShortcutDensity.medium
     @AppStorage("deck.profile") var profile = "일상"
     @State private var page = CommandLine.arguments.contains("--monitor") ? "AI 모니터" : ""
-    @State private var draft: Int?
     @State private var dragging: String?
-    let profiles = ["일상","플러그인","AI 모니터","프로세스","AI","편집","미디어","시스템"]
+    let profiles = ["일상","플러그인","AI 모니터","프로세스","AI","편집","시스템"]
     let names = ["일상":"홈","AI":"개발","편집":"작업"]
     let mint = Color(red:0.12,green:0.92,blue:0.72)
     let panel = Color(red:0.084,green:0.106,blue:0.15)
@@ -92,7 +92,7 @@ struct Deck: View {
     }
     var slots: [String] {
         let home = "terminal codex safari finder obsidian capture claude gemini monitor notes calendar calculator music settings spotlight"
-        let layouts = ["일상":home,"미디어":"music playPause mute safari capture notes","시스템":"monitor settings terminal finder calculator spotlight nextWindow capture mute calendar"]
+        let layouts = ["일상":home,"시스템":"monitor settings terminal finder calculator spotlight nextWindow capture mute calendar"]
         let base = layouts[profile]?.split(separator:" ").map(String.init) ?? keys[profile]?.map(\.0) ?? []
         return base + (0..<extras).map { "extra-"+String($0) }
     }
@@ -222,14 +222,18 @@ struct Deck: View {
                     HStack {
                         if !narrow { Text("CPU \(percent(client.state?.cpu))   RAM \(percent(client.state?.ram))") }
                         VolumeDial(value:client.state?.volume) { client.send("volume",value:$0) }
-                        Spacer()
-                        muteButton
+                            .frame(width:74,height:74)
+                        Spacer(minLength:0)
+                        mediaControls.frame(maxWidth:200)
+                        Spacer(minLength:0)
+                        muteButton.labelStyle(.iconOnly).frame(width:46)
                     }.disabled(!client.online || editing)
                 }
             }.padding(narrow ? 12:26)
         }
         .background(LinearGradient(colors:[Color(red:0.08,green:0.14,blue:0.19),Color(red:0.04,green:0.05,blue:0.075)],startPoint:.topLeading,endPoint:.center).ignoresSafeArea())
         .preferredColorScheme(.dark).buttonStyle(.plain).tint(mint)
+            .onAppear { if profile == "미디어" { profile = "일상" } }
             .onChange(of:client.online,initial:true) { _,online in
                 if online { client.send("listApps") }
             }
@@ -274,34 +278,68 @@ struct Deck: View {
                     }
                     LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:3),spacing:8) {
                         ForEach(macKeys,id:\.0) { action,title,symbol in
-                            macControl(action, title:title, symbol:symbol)
+                            macControl(action, title:title, symbol:symbol,
+                                       binding:client.state?.macKeys?.first { $0.action == action })
+                        }
+                        ForEach((client.state?.macKeys ?? []).filter { $0.action == nil }) { binding in
+                            macControl("macShortcut", title:binding.name, symbol:"keyboard", binding:binding)
                         }
                     }.disabled(editing || !client.online)
                 }.padding(14).frame(maxWidth:.infinity,alignment:.leading).background(panel,in:.rect(cornerRadius:18))
                 VStack(alignment:.leading,spacing:12) {
-                    Text("내 단축키").font(.headline)
-                    LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:width >= 680 ? 2 : 3),spacing:8) {
-                        ForEach(slots,id:\.self) { id in configuredKey((id,id)).frame(height:106) }
+                    HStack(spacing:6) {
+                        Text("내 단축키").font(.headline).lineLimit(1).minimumScaleFactor(0.8)
+                        Spacer(minLength:0)
+                        HStack(spacing:0) {
+                            ForEach(ShortcutDensity.allCases,id:\.self) { option in
+                                Button { density = option } label: {
+                                    Text(option.title).font(.system(size:14,weight:.semibold))
+                                        .foregroundStyle(density == option ? mint : .secondary)
+                                        .frame(width:54,height:34)
+                                        .background(density == option ? mint.opacity(0.16) : .clear,in:.rect(cornerRadius:8))
+                                }
+                                .accessibilityIdentifier("density." + option.rawValue)
+                                .accessibilityAddTraits(density == option ? .isSelected : [])
+                                .accessibilityHint("\(option.columns)열")
+                            }
+                        }.padding(3).background(.black.opacity(0.28),in:.rect(cornerRadius:11))
+                    }
+                    LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:density.gap),count:density.columns),spacing:density.gap) {
+                        ForEach(slots,id:\.self) { id in
+                            configuredKey((id,id),density:density).frame(height:density.height)
+                                .accessibilityIdentifier("shortcut." + id)
+                        }
                     }
                 }.padding(14).frame(maxWidth:.infinity,alignment:.leading).background(panel,in:.rect(cornerRadius:18))
             }
         }.padding(.vertical,2)
     }
 
-    private func macControl(_ action: String, title: String, symbol: String) -> some View {
-        let label = VStack(spacing:7) {
-            Image(systemName:symbol).font(.title2).foregroundStyle(action == "lockScreen" ? .orange : mint)
-            Text(title).font(.subheadline.bold()).multilineTextAlignment(.center).lineLimit(2)
+    private func macControl(_ action: String, title: String, symbol: String, binding: DeckState.MacKey?) -> some View {
+        func trigger() {
+            if let binding { client.send("macShortcut", id:binding.id) }
+            else { client.send(action) }
+        }
+        let label = VStack(spacing:3) {
+            Image(systemName:binding?.icon ?? symbol).font(.title2).foregroundStyle(action == "lockScreen" ? .orange : mint)
+            Text(title).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.7)
+            if let binding {
+                Text(binding.keys).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.65)
+                    .padding(.horizontal,6).padding(.vertical,2).background(.black.opacity(0.25),in:.rect(cornerRadius:5))
+            } else if action == "hideApps" || action == "restoreApps" {
+                Text("시스템 제어").font(.caption2).foregroundStyle(.secondary)
+            }
             if action == "lockScreen" { Text("길게 누르기").font(.caption2).foregroundStyle(.secondary) }
-        }.padding(5).frame(maxWidth:.infinity).frame(height:82)
+        }.padding(5).frame(maxWidth:.infinity).frame(height:104)
             .background(.white.opacity(0.05),in:.rect(cornerRadius:12)).contentShape(Rectangle())
         return Group {
             if action == "lockScreen" {
-                label.onLongPressGesture(minimumDuration:0.7) { client.send(action) }
+                label.onLongPressGesture(minimumDuration:0.7) { trigger() }
                     .accessibilityElement(children:.combine).accessibilityAddTraits(.isButton)
-                    .accessibilityAction(named:Text("Mac 잠그기")) { client.send(action) }
+                    .accessibilityAction(named:Text("Mac 잠그기")) { trigger() }
             } else {
-                Button { client.send(action) } label: { label }
+                Button { trigger() } label: { label }
+                    .accessibilityIdentifier("macControl." + title)
             }
         }
     }
@@ -412,32 +450,41 @@ struct Deck: View {
             Label("음소거",systemImage:"speaker.slash").font(.headline).frame(maxWidth:.infinity,minHeight:48).background(.white.opacity(0.06),in:.rect(cornerRadius:12))
         }
     }
+    private func transportButton(_ action:String,_ title:String,_ symbol:String) -> some View {
+        let primary = action == "playPause"
+        return Button {
+            UIImpactFeedbackGenerator(style:.light).impactOccurred()
+            client.send(action)
+        } label: {
+            Image(systemName:symbol)
+                .font(.system(size:primary ? 19 : 16,weight:.semibold))
+                .foregroundStyle(primary ? Color.black : Color.white)
+                .frame(minWidth:44,maxWidth:.infinity,minHeight:46)
+                .background(primary ? mint : .white.opacity(0.07),in:.rect(cornerRadius:13))
+        }.accessibilityLabel(title).accessibilityIdentifier("media." + action)
+    }
+    private var mediaControls: some View {
+        HStack(spacing:6) {
+            transportButton("previousTrack","이전 곡","backward.end.fill")
+            transportButton("playPause","재생 / 일시정지","playpause.fill")
+            transportButton("nextTrack","다음 곡","forward.end.fill")
+        }
+    }
     var systemPanel: some View {
-        VStack(spacing:16) {
+        VStack(spacing:12) {
             HStack(spacing:16) {
                 ring("CPU",client.state?.cpu,mint)
                 ring("RAM",client.state?.ram,.orange)
-            }
+            }.frame(maxHeight:116)
             Divider()
-            Text("음량").foregroundStyle(.secondary)
-            Text(percent(draft ?? client.state?.volume)).font(.title.bold().monospacedDigit())
-            GeometryReader { g in
-                let h = max(1,g.size.height-26)
-                let fill = h * CGFloat(draft ?? client.state?.volume ?? 0)/100
-                ZStack(alignment:.bottom) {
-                    Capsule().fill(.white.opacity(0.14)).frame(width:12,height:h)
-                    Capsule().fill(mint).frame(width:12,height:fill)
-                    Circle().fill(mint).frame(width:26,height:26).offset(y:13-fill)
-                }.frame(maxWidth:.infinity,maxHeight:.infinity).contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance:0).onChanged { v in
-                    draft = Int(max(0,min(100,100*(1-(v.location.y-13)/h))).rounded())
-                }.onEnded { _ in if let draft { client.send("volume",value:draft) }; draft = nil })
-                .accessibilityElement().accessibilityLabel("음량").accessibilityValue(percent(client.state?.volume))
-                .accessibilityAdjustableAction { dir in client.send("volume",value:min(100,max(0,(client.state?.volume ?? 0)+(dir == .increment ? 5 : -5)))) }
-            }
+            Spacer(minLength:0)
+            Text("음량").font(.subheadline.bold()).foregroundStyle(.secondary)
+            VolumeDial(value:client.state?.volume) { client.send("volume",value:$0) }
+                .aspectRatio(1,contentMode:.fit)
+            Spacer(minLength:0)
+            mediaControls
             muteButton
-        }.padding(18).background(panel,in:.rect(cornerRadius:22)).disabled(!client.online || editing)
-
+        }.padding(14).background(panel,in:.rect(cornerRadius:22)).disabled(!client.online || editing)
     }
     private func perform(_ spec:KeySpec, down:Bool) {
         guard !editing, client.online else { return }
@@ -450,7 +497,7 @@ struct Deck: View {
             client.send("plugin",id:plugin.id,down:down)
         } else if down && catalog.contains(where:{$0.0 == action}) { client.send(action) }
     }
-    private func configuredKey(_ key: (String,String)) -> some View {
+    private func configuredKey(_ key: (String,String), density: ShortcutDensity? = nil) -> some View {
         let spec = configuration(key.0)
         let action = spec.action
         let plugin = client.state?.plugins?.first { $0.id == action }
@@ -463,11 +510,11 @@ struct Deck: View {
         let custom = spec.color > 0 && KeySpec.palette.indices.contains(spec.color)
         let color = custom ? KeySpec.palette[spec.color] : tint(action)
         let symbol = spec.web ? "globe" : spec.app ? "app" : icons[action] ?? "puzzlepiece.extension"
-        let pad = Pad(title:title,image:app?.image ?? plugin?.image,color:color,symbol:action.isEmpty ? "plus" : symbol,momentary:plugin != nil) { down in
+        let pad = Pad(title:title,image:app?.image ?? plugin?.image,color:color,symbol:action.isEmpty ? "plus" : symbol,momentary:plugin != nil,density:density) { down in
             perform(spec,down:down)
         }.id(action)
          .disabled(editing || !client.online || plugin?.online == false || action.isEmpty)
-         .overlay(RoundedRectangle(cornerRadius:21).stroke(custom ? color.opacity(0.8):.clear,lineWidth:2))
+         .overlay(RoundedRectangle(cornerRadius:density?.radius ?? 21).stroke(custom ? color.opacity(0.8):.clear,lineWidth:2))
          .opacity(action.isEmpty && !editing ? 0.12 : 1)
         return Group {
             if editing {
@@ -498,28 +545,45 @@ private func tabSwipeDirection(horizontal: CGFloat, vertical: CGFloat, projected
     return horizontal < 0 ? 1 : -1
 }
 
+enum ShortcutDensity: String, CaseIterable {
+    case compact, medium, spacious
+    var title: String { switch self { case .compact: "좁게"; case .medium: "중간"; case .spacious: "넓게" } }
+    var columns: Int { switch self { case .compact: 6; case .medium: 4; case .spacious: 3 } }
+    var icon: CGFloat { switch self { case .compact: 36; case .medium: 46; case .spacious: 58 } }
+    var label: CGFloat { switch self { case .compact: 12; case .medium: 15; case .spacious: 17 } }
+    var height: CGFloat { switch self { case .compact: 82; case .medium: 98; case .spacious: 123 } }
+    var gap: CGFloat { switch self { case .compact: 6; case .medium: 8; case .spacious: 10 } }
+    var radius: CGFloat { switch self { case .compact: 12; case .medium: 15; case .spacious: 18 } }
+}
+
 struct Pad: View {
     let title: String
     let image: String?
     let color: Color
     var symbol: String = "puzzlepiece.extension"
     var momentary = false
+    var density: ShortcutDensity? = nil
     let edge: (Bool) -> Void
     @GestureState private var pressed = false
     @State private var sent = false
     func release() { if sent { sent = false; edge(false) } }
     var body: some View {
-        VStack(spacing:14) {
+        let radius: CGFloat = density?.radius ?? 21
+        let gap: CGFloat = density.map { $0.gap - 2 } ?? 14
+        let symbolSize: CGFloat = density.map { $0.icon * 0.76 } ?? 44
+        let imageSize: CGFloat = density?.icon ?? 38
+        let caption: Font = density.map { .system(size:$0.label,weight:.semibold) } ?? .title3.bold()
+        VStack(spacing:gap) {
             if let image, image.hasPrefix("data:image/"), let tail = image.split(separator:",",maxSplits:1).last,
                let data = Data(base64Encoded:String(tail)), let bitmap = UIImage(data:data) {
-                Image(uiImage:bitmap).resizable().scaledToFit().frame(height:38)
+                Image(uiImage:bitmap).resizable().scaledToFit().frame(height:imageSize)
             } else {
-                Image(systemName: symbol).font(.system(size: 44, weight: .medium)).foregroundStyle(color)
+                Image(systemName: symbol).font(.system(size: symbolSize, weight: .medium)).foregroundStyle(color)
             }
-            Text(title).font(.title3.bold()).lineLimit(2).minimumScaleFactor(0.65).multilineTextAlignment(.center)
-        }.padding(6).frame(maxWidth:.infinity,maxHeight:.infinity)
-         .background(LinearGradient(colors:[Color(red:0.14,green:0.18,blue:0.24),Color(red:0.085,green:0.11,blue:0.16)],startPoint:.top,endPoint:.bottom),in:.rect(cornerRadius:21))
-        .overlay(RoundedRectangle(cornerRadius:21).stroke(pressed ? Color.mint:.white.opacity(0.10),lineWidth:pressed ? 3:1))
+            Text(title).font(caption).lineLimit(density == nil ? 2 : 1).minimumScaleFactor(density == nil ? 0.65 : 0.8).multilineTextAlignment(.center)
+        }.padding(density == .compact ? 3 : 6).frame(maxWidth:.infinity,maxHeight:.infinity)
+         .background(LinearGradient(colors:[Color(red:0.14,green:0.18,blue:0.24),Color(red:0.085,green:0.11,blue:0.16)],startPoint:.top,endPoint:.bottom),in:.rect(cornerRadius:radius))
+        .overlay(RoundedRectangle(cornerRadius:radius).stroke(pressed ? Color.mint:.white.opacity(0.10),lineWidth:pressed ? 3:1))
         .scaleEffect(pressed ? 0.95:1).animation(.easeOut(duration:0.1),value:pressed)
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance:0).updating($pressed) { _, p, _ in p = true }
@@ -527,33 +591,100 @@ struct Pad: View {
                  including:momentary ? .all : .none)
         .onTapGesture { if !momentary { UIImpactFeedbackGenerator(style:.light).impactOccurred(); edge(true); edge(false) } }
         .onChange(of:pressed) { _, down in if !down { release() } }.onDisappear { release() }
+        .accessibilityElement(children:.ignore).accessibilityLabel(title)
         .accessibilityAddTraits(.isButton).accessibilityAction { edge(true); edge(false) }
     }
 }
+struct VolumeJog {
+    private(set) var level: Double
+    private var previous: Double?
+    init(_ value:Int) { level = Double(value) }
+    mutating func turn(to angle:Double?) {
+        defer { previous = angle }
+        guard let angle, let previous else { return }
+        let delta = angle - previous
+        level = min(100,max(0,level + atan2(sin(delta),cos(delta)) * 100 / (2 * .pi)))
+    }
+}
+
 struct VolumeDial: View {
     let value: Int?
     let change: (Int) -> Void
-    @State private var draft: Int?
-    var shown: Int { draft ?? value ?? 0 }
+    @State private var jog: VolumeJog?
+    @State private var pending: Int?
+    @State private var lastSent: Int?
+    @State private var lastTime = Date.distantPast
+    @GestureState private var touching = false
+    private var shown: Int { jog.map { Int($0.level.rounded()) } ?? pending ?? value ?? 0 }
+    private let mint = Color(red:0.18,green:0.92,blue:0.76)
+    private func send(_ next:Int) {
+        lastTime = Date()
+        lastSent = next
+        pending = next
+        change(next)
+    }
+    private func rotate(_ point:CGPoint, size:CGFloat) {
+        guard let value else { return }
+        let dx = point.x - size/2, dy = point.y - size/2
+        var current = jog ?? VolumeJog(pending ?? value)
+        current.turn(to:hypot(dx,dy) < size * 0.2 ? nil : atan2(Double(dy),Double(dx)))
+        let next = Int(current.level.rounded())
+        let before = shown
+        jog = current
+        if next/5 != before/5 { UISelectionFeedbackGenerator().selectionChanged() }
+        if next != before && lastSent != next && Date().timeIntervalSince(lastTime) >= 0.15 { send(next) }
+    }
     var body: some View {
-        HStack {
-            Text("음량").font(.caption)
+        GeometryReader { geo in
+            let size = min(geo.size.width,geo.size.height)
+            let progress = Double(shown)/100
             ZStack {
-                Circle().stroke(.gray.opacity(0.3),lineWidth:6)
-                Circle().trim(from:0,to:CGFloat(shown)/100).stroke(.cyan,style:StrokeStyle(lineWidth:6,lineCap:.round)).rotationEffect(.degrees(-90))
-                Text(draft == nil && value == nil ? "—" : "\(shown)").monospacedDigit()
-            }.frame(width:64,height:64).contentShape(Circle())
-            .gesture(DragGesture(minimumDistance:0).onChanged { touch in
-                let p = touch.location
-                var angle = atan2(p.x - 32, 32 - p.y)
-                if angle < 0 { angle += 2 * .pi }
-                draft = Int((angle / (2 * .pi) * 100).rounded())
-            }.onEnded { _ in if let draft { change(draft) }; draft = nil })
-            .accessibilityLabel("음량").accessibilityValue("\(shown)%")
-            .accessibilityAdjustableAction { dir in change(min(100,max(0,shown + (dir == .increment ? 5 : -5)))) }
+                Canvas { context, bounds in
+                    let radius = min(bounds.width,bounds.height)/2
+                    context.translateBy(x:radius,y:radius)
+                    for i in 0...50 {
+                        let a = (Double(i)*6 - 150) * .pi / 180
+                        let major = i.isMultiple(of:5)
+                        let point = CGPoint(x:sin(a)*radius,y: -cos(a)*radius)
+                        var tick = Path()
+                        tick.move(to:point.applying(.init(scaleX:0.98,y:0.98)))
+                        let length = major ? 0.86 : 0.91
+                        tick.addLine(to:point.applying(.init(scaleX:length,y:length)))
+                        context.stroke(tick,with:.color(i * 2 <= shown ? mint : .white.opacity(0.24)),lineWidth:major ? 2 : 1)
+                    }
+                }
+                Circle().fill(LinearGradient(colors:[Color(red:0.23,green:0.3,blue:0.4),Color(red:0.08,green:0.12,blue:0.19)],startPoint:.topLeading,endPoint:.bottomTrailing))
+                    .overlay(Circle().stroke(.white.opacity(0.15))).padding(size*0.105)
+                    .shadow(color:.black.opacity(0.38),radius:5,y:4)
+                Capsule().fill(mint).frame(width:max(3,size*0.025),height:size*0.085)
+                    .offset(y: -size*0.32).rotationEffect(.degrees(progress*300-150))
+                Text(value == nil ? "—" : "\(shown)%")
+                    .font(.system(size:size*0.185,weight:.bold,design:.rounded)).monospacedDigit()
+            }
+            .frame(width:size,height:size).contentShape(Circle())
+            .gesture(DragGesture(minimumDistance:0).updating($touching) { _,state,_ in state = true }
+                .onChanged { rotate($0.location,size:size) }
+                .onEnded { _ in
+                    if jog != nil && shown != (lastSent ?? value) { send(shown) }
+                    jog = nil
+                })
+            .onChange(of:touching) { _,active in if !active { jog = nil } }
+            .frame(maxWidth:.infinity,maxHeight:.infinity)
         }
+        .onChange(of:value) { _,new in if pending == new { pending = nil } }
+        .task(id:lastTime) {
+            guard pending != nil else { return }
+            do { try await Task.sleep(for:.seconds(2)) } catch { return }
+            pending = nil
+        }
+        .onChange(of:pending) { _,new in if new == nil { lastSent = nil } }
+        .accessibilityElement(children:.ignore).accessibilityLabel("음량").accessibilityIdentifier("media.volume")
+        .accessibilityValue(value == nil ? "—" : "\(shown)%")
+        .accessibilityAdjustableAction { direction in send(max(0,min(100,shown + (direction == .increment ? 5 : -5)))) }
+        .disabled(value == nil)
     }
 }
+
 private struct SessionRow: Identifiable {
     let provider: String
     let agent: DeckState.Usage.Agent
@@ -620,45 +751,48 @@ private struct SessionTile: View {
     }
     var body: some View {
         let statusColor: Color = row.active ? .mint : row.agent.status == "waiting" ? .orange : .gray
-        VStack(alignment:.leading,spacing:11) {
-            HStack {
-                VStack(alignment:.leading,spacing:5) {
-                    Text(row.agent.name ?? "세션").font(.title3.bold()).lineLimit(1).minimumScaleFactor(0.65)
-                    Label(row.provider.capitalized,systemImage:Monitor.symbol(row.provider)).font(.subheadline.bold()).foregroundStyle(color)
-                    Text(row.agent.model ?? "모델 미확인").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        let accent = budget > 0 && (ratio ?? 0) > 1 ? Color.orange : color
+        Color.clear.aspectRatio(1, contentMode: .fit)
+            .overlay {
+                VStack(spacing: 3) {
+                    HStack(spacing: 3) {
+                        Image(systemName: Monitor.symbol(row.provider))
+                        Text(row.provider.capitalized)
+                        Spacer(minLength: 2)
+                        Circle().fill(statusColor).frame(width: 5, height: 5)
+                        Text(row.status).foregroundStyle(statusColor)
+                    }
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(color)
+                    Text(row.agent.name ?? "세션")
+                        .font(.system(size: 15, weight: .bold))
+                        .minimumScaleFactor(0.85)
+                    Color.clear.aspectRatio(1, contentMode: .fit).overlay {
+                        Circle().strokeBorder(.white.opacity(0.12), lineWidth: 4)
+                        Circle().inset(by: 2).trim(from: 0, to: min(1, max(0, ratio ?? 0)))
+                            .stroke(accent, lineWidth: 4)
+                            .rotationEffect(.degrees(-90))
+                        VStack(spacing: 1) {
+                            Text(row.tokens?.formatted() ?? "기록 없음")
+                                .font(.system(size: 15, weight: .bold))
+                                .accessibilityLabel("오늘 사용 토큰 " + (row.tokens?.formatted() ?? "기록 없음"))
+                            Text((budget > 0 ? "예산 " : "") + percent)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(accent)
+                        }
+                        .monospacedDigit().padding(.horizontal, 8)
+                    }
+                    .layoutPriority(-1)
+                    HStack(spacing: 4) {
+                        Text("최근 활동")
+                        if let t = row.agent.updated {
+                            Text(Date(timeIntervalSince1970: t), format: .relative(presentation: .numeric))
+                        } else { Text("—") }
+                    }.font(.system(size: 11)).foregroundStyle(.secondary)
                 }
-                Spacer()
-                HStack(spacing:6) {
-                    Circle().frame(width:7,height:7)
-                    Text(row.status).font(.subheadline.bold())
-                }.fixedSize().padding(8).foregroundStyle(statusColor).background(statusColor.opacity(0.12),in:.rect(cornerRadius:9))
+                .lineLimit(1).minimumScaleFactor(0.55)
+                .padding(.horizontal, 9).padding(.vertical, 8)
             }
-            HStack(spacing:20) {
-                ZStack {
-                    Circle().stroke(.white.opacity(0.1),lineWidth:10)
-                    Circle().trim(from:0,to:min(1,ratio ?? 0))
-                        .stroke((ratio ?? 0)>1 && budget>0 ? Color.orange:color,style:StrokeStyle(lineWidth:10,lineCap:.butt))
-                        .rotationEffect(.degrees(-90))
-                    VStack(spacing:3) {
-                        Text(percent).font(.title2.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
-                        Text(budget>0 ? "예산 사용":"오늘 비중").font(.caption).foregroundStyle(.secondary)
-                    }.padding(9)
-                }.frame(width:101,height:101)
-                VStack(alignment:.leading,spacing:5) {
-                    Text("오늘 사용 토큰").font(.subheadline).foregroundStyle(.secondary)
-                    Text(row.tokens?.formatted() ?? "기록 없음").font(.title2.bold()).monospacedDigit()
-                    Text(budget>0 ? "예산 "+budget.formatted() : row.provider.capitalized+" 전체 "+(row.total>0 ? row.total.formatted():"—")).font(.caption).foregroundStyle(.secondary)
-                }.lineLimit(1).minimumScaleFactor(0.58)
-            }
-            Divider()
-            HStack {
-                Image(systemName:"waveform.path.ecg")
-                Text("최근 기록")
-                Spacer()
-                if let t = row.agent.updated { Text(Date(timeIntervalSince1970:t),style:.time) }
-                Image(systemName:"chevron.right")
-            }.font(.subheadline).foregroundStyle(.secondary)
-        }.padding(17).frame(maxWidth:.infinity,alignment:.leading)
         .background(LinearGradient(colors:[Color(red:0.09,green:0.14,blue:0.23),Monitor.panel],startPoint:.topLeading,endPoint:.bottomTrailing),in:.rect(cornerRadius:19))
         .overlay(RoundedRectangle(cornerRadius:19).stroke(.white.opacity(0.09)))
         .contentShape(Rectangle())
@@ -672,6 +806,7 @@ private struct Monitor: View {
     @State private var filter = ""
     @State private var onlyLive = false
     @State private var byTokens = false
+    @State private var expandedQuota = false
     static let panel = Color(red:0.07,green:0.11,blue:0.18)
     let ids = ["codex","claude","gemini"]
     static func symbol(_ id:String) -> String { id == "codex" ? "terminal" : id == "claude" ? "sun.max" : "sparkles" }
@@ -701,7 +836,18 @@ private struct Monitor: View {
         return Button { filter = filter == id ? "" : id } label: {
             VStack(alignment:.leading,spacing:8) {
                 Label(id.capitalized,systemImage:Self.symbol(id)).font(.headline).foregroundStyle(color)
-                if let windows = q?.windows, !windows.isEmpty {
+                if !expandedQuota {
+                    if let window = q?.windows?.first {
+                        HStack {
+                            Text(window.label)
+                            Spacer()
+                            Text(window.remaining.formatted(.number.precision(.fractionLength(0...1)))+"% 남음")
+                        }.font(.caption).lineLimit(1).minimumScaleFactor(0.7)
+                        ProgressView(value:window.remaining,total:100).tint(color)
+                    } else {
+                        Text("한도 미확인").font(.caption).foregroundStyle(.secondary)
+                    }
+                } else if let windows = q?.windows, !windows.isEmpty {
                     ForEach(Array(windows.enumerated()),id:\.offset) { _,w in
                         HStack {
                             Text(w.label)
@@ -717,7 +863,7 @@ private struct Monitor: View {
                     Text(q?.note ?? "한도 조회 중…").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength:0)
-            }.padding(16).frame(maxWidth:.infinity,alignment:.leading)
+            }.padding(expandedQuota ? 16 : 9).frame(maxWidth:.infinity,alignment:.leading)
             .background(Self.panel,in:.rect(cornerRadius:16))
             .overlay(RoundedRectangle(cornerRadius:16).stroke(filter==id ? color:.white.opacity(0.09)))
         }
@@ -725,13 +871,13 @@ private struct Monitor: View {
     private var sessionList: some View {
         let rows = sessions
         let usableWidth = detail != nil && width > 780 ? width - 360 : width
-        let cols = usableWidth > 1020 ? 3 : usableWidth > 665 ? 2 : 1
+        let cols = max(1, min(8, Int((usableWidth + 6) / 146)))
         return VStack(alignment:.leading,spacing:10) {
             Picker("서비스",selection:$filter) {
                 Text("전체").tag("")
                 ForEach(ids,id:\.self) { Text($0.capitalized).tag($0) }
             }.pickerStyle(.segmented).frame(maxWidth:550).frame(maxWidth:.infinity)
-            if usableWidth > 690 {
+            if usableWidth > 690 || (!expandedQuota && usableWidth > 450) {
                 HStack(alignment:.top,spacing:14) { ForEach(ids,id:\.self) { account($0) } }.fixedSize(horizontal:false,vertical:true)
             } else {
                 ForEach(ids,id:\.self) { account($0) }
@@ -739,6 +885,9 @@ private struct Monitor: View {
             HStack {
                 Text("세션 \(rows.count)").font(.title3.bold())
                 Spacer()
+                Button { expandedQuota.toggle() } label: {
+                    Label(expandedQuota ? "한도 접기" : "한도 상세", systemImage: expandedQuota ? "chevron.up" : "chevron.down")
+                }.frame(minHeight: 40).padding(.trailing, 8)
                 Button { onlyLive.toggle() } label: {
                     Label("실행 중만",systemImage:onlyLive ? "checkmark.circle.fill":"circle")
                 }.foregroundStyle(onlyLive ? Color.mint:.secondary)
@@ -746,12 +895,12 @@ private struct Monitor: View {
                     Label(byTokens ? "토큰 사용량순":"최근 활동순",systemImage:"arrow.up.arrow.down")
                 }.padding(.leading,10)
             }.font(.subheadline).frame(minHeight:42)
-            Text("원형 그래프는 서비스별 오늘 토큰 중 이 세션의 비중입니다. 상세에서 예산을 설정하면 예산 사용률로 바뀝니다.").font(.caption).foregroundStyle(.secondary)
+            Text("원 안의 숫자는 오늘 사용 토큰 수입니다. 비율은 서비스별 오늘 토큰 비중 또는 설정한 예산의 사용률입니다.").font(.caption).foregroundStyle(.secondary)
             if let note = state?.usage?.first(where:{$0.id==filter})?.note { Text(note).font(.caption).foregroundStyle(.secondary) }
             if rows.isEmpty {
                 ContentUnavailableView(state == nil ? "Mac 연결 대기 중" : onlyLive ? "실행 중인 세션이 없습니다":"오늘 기록된 세션이 없습니다",systemImage:"rectangle.stack")
             }
-            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:16),count:cols),spacing:16) {
+            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:10),count:cols),spacing:10) {
                 ForEach(rows) { row in
                     Button {
                         withAnimation(.easeInOut(duration:0.2)) {

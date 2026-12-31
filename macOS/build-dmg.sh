@@ -27,7 +27,7 @@ cp "$sparkle_dir/LICENSE" "$app/Resources/Sparkle-LICENSE"
 MACOSX_DEPLOYMENT_TARGET=14.0 cargo build --release --locked
 cp target/release/pulsedeck "$server/"
 xcrun --sdk macosx swiftc -O -target arm64-apple-macos14 tools/Launcher.swift -o "$server/tools/Launcher"
-xcrun --sdk macosx swiftc -O -target arm64-apple-macos14 macOS/PulseDeckMac.swift \
+xcrun --sdk macosx swiftc -O -target arm64-apple-macos14 macOS/PulseDeckMac.swift macOS/MacKeys.swift \
   iPad/PulseDeck.swiftpm/Sources/EnrollmentQR.swift -F "$app/Frameworks" -framework Sparkle \
   -Xlinker -rpath -Xlinker '@loader_path/../Frameworks' -o "$app/MacOS/PulseDeck"
 

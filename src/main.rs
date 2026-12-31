@@ -1,3 +1,4 @@
+mod mac_keys;
 mod controller;
 mod plugins;
 mod quota;
@@ -208,13 +209,6 @@ end timeout
 
 fn execute(action: &str, value: Option<u64>) -> bool {
     let app = match action {
-        "playPause" => {
-            return run(
-                "/usr/bin/osascript",
-                &["-e", r#"tell application "Music" to playpause"#],
-            )
-            .is_some();
-        }
         "nextWindow" => return switch_application(),
         "showDesktop" => {
             return shortcut(action, r#"tell application "System Events" to key code 103"#);
@@ -296,8 +290,25 @@ async fn action(app: App, device: Device, data: Value) -> Value {
     if app.test_mode {
         return json!({"ok":false});
     }
+    if let Some(command @ ("macShortcut" | "playPause" | "nextTrack" | "previousTrack")) = data["action"].as_str() {
+        let command = command.to_owned();
+        return tokio::task::spawn_blocking(move || {
+            let fail = json!({"ok":false,"error":"단축키 요청이 거부되었습니다."});
+            let Ok(_guard) = app.control.lock() else { return fail; };
+            if !device.allowed() { return fail; }
+            if command == "macShortcut" {
+                mac_keys::run(data["id"].as_str().unwrap_or_default())
+            } else {
+                mac_keys::media(&command)
+            }
+        }).await.unwrap_or(json!({"ok":false}));
+    }
     if data["action"] == "checkMacControls" && device.allowed() {
-        let message = check_shortcut_permissions().await;
+        let message = match tokio::task::spawn_blocking(mac_keys::status).await {
+            Ok(Some(true)) => "PulseDeck 키 입력 권한이 허용되어 있습니다.".to_string(),
+            Ok(Some(false)) => "Mac의 PulseDeck → Mac 제어 → 키 입력 권한 설정에서 PulseDeck을 허용하세요.".to_string(),
+            _ => check_shortcut_permissions().await,
+        };
         eprintln!("mac-control: checkMacControls: {message}");
         return json!({"ok":true,"controlStatus":message,"controlRequest":data["id"].as_str()});
     }
@@ -577,6 +588,7 @@ async fn main() -> io::Result<()> {
                 eprintln!("mac-control: could not enable permission requests: {error}");
             }
         }
+        refresh(app.clone(), "macKeys", 1, mac_keys::list);
         refresh(app.clone(), "usage", 30, usage::collect);
         refresh(app.clone(), "quota", 180, quota::collect);
         metrics(app.clone());

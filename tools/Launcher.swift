@@ -181,6 +181,16 @@ if mode == "switchApp" {
 }
 
 if mode == "hideApps" || mode == "restoreApps" {
+    // NSRunningApplication changes are delivered through the AppKit run loop.
+    let helper = NSApplication.shared
+    helper.setActivationPolicy(.accessory)
+    helper.finishLaunching()
+    func waitForState(_ targets: [NSRunningApplication], hidden: Bool) {
+        let deadline = Date(timeIntervalSinceNow:1)
+        while Date() < deadline && targets.contains(where:{ !$0.isTerminated && $0.isHidden != hidden }) {
+            RunLoop.current.run(until:Date(timeIntervalSinceNow:0.04))
+        }
+    }
     struct HiddenApp: Codable, Equatable {
         let pid: pid_t
         let launched: Date
@@ -203,16 +213,25 @@ if mode == "hideApps" || mode == "restoreApps" {
                 if let identity = HiddenApp(app), !saved.contains(identity) { saved.append(identity) }
             }
             try JSONEncoder().encode(saved).write(to:file, options:.atomic)
-            let hidden = visible.reduce(0) { count, app in count + (app.hide() ? 1 : 0) }
-            if !visible.isEmpty && hidden == 0 {
+            for app in visible { _ = app.hide() }
+            waitForState(visible,hidden:true)
+            let hidden = visible.filter { $0.isHidden }
+            saved.removeAll { identity in
+                visible.contains { $0.processIdentifier == identity.pid && !$0.isHidden }
+            }
+            try JSONEncoder().encode(saved).write(to:file,options:.atomic)
+            if !visible.isEmpty && hidden.isEmpty {
                 reply(["ok":false,"error":"Mac에서 앱 창을 숨기지 못했습니다."])
             }
         } else {
-            let remaining = saved.filter { identity in
+            let targets = saved.compactMap { identity -> NSRunningApplication? in
                 guard let app = NSRunningApplication(processIdentifier:identity.pid),
-                      HiddenApp(app) == identity, app.isHidden else { return false }
-                return !app.unhide()
+                      HiddenApp(app) == identity, app.isHidden else { return nil }
+                return app
             }
+            for app in targets { _ = app.unhide() }
+            waitForState(targets,hidden:false)
+            let remaining = targets.filter { $0.isHidden && !$0.isTerminated }.compactMap(HiddenApp.init)
             try JSONEncoder().encode(remaining).write(to:file, options:.atomic)
             if !remaining.isEmpty {
                 reply(["ok":false,"error":"일부 앱 창을 복원하지 못했습니다. 다시 시도하세요."])

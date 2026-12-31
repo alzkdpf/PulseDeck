@@ -20,6 +20,11 @@ struct MacProcess: Decodable, Identifiable {
 }
 
 struct DeckState: Decodable {
+    struct MacKey: Identifiable, Decodable {
+        let id, name, keys: String
+        let action, icon: String?
+    }
+    let macKeys: [MacKey]?
     struct Network: Decodable { let download, upload: Double }
     struct NetworkAdapters: Decodable {
         struct Adapter: Decodable, Identifiable {
